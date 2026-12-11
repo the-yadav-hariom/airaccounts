@@ -361,6 +361,17 @@ export default function InvoicePreview({ invoice }) {
               labelAr={vatLabelAr}
               value={`${formatMoney(summary.totalVat)} ${currency}`}
             />
+            {summary.emiActive && (
+              <SummaryRow
+                labelEn={`${summary.emiProvider === 'tamara' ? 'Tamara' : 'Tabby'} EMI (${summary.emiRate}%)`}
+                labelAr={
+                  summary.emiProvider === 'tamara'
+                    ? `رسوم تقسيط تمارا (${summary.emiRate}%)`
+                    : `رسوم تقسيط تابي (${summary.emiRate}%)`
+                }
+                value={`${formatMoney(summary.emiAmount)} ${currency}`}
+              />
+            )}
             {/* Highlighted Grand Total */}
             <div className="flex items-center bg-[#0ea5e9] text-white font-extrabold border-y border-[#0284c7]">
               <div className="w-[54%] px-3 py-1.5 flex items-center justify-between gap-1 text-[12.5px]">

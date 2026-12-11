@@ -1,32 +1,20 @@
 import http from 'node:http'
-import fs from 'node:fs/promises'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import {
+  authenticateUser,
+  createEmployee,
+  deleteEmployee,
+  deleteInvoice,
+  getDatabaseStats,
+  getDb,
+  listEmployees,
+  listInvoices,
+  upsertInvoice,
+} from './db.js'
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
-const DATA_DIR = path.join(__dirname, 'data')
-const DATA_FILE = path.join(DATA_DIR, 'invoices.json')
 const PORT = Number(process.env.PORT) || 5000
 
-async function readInvoices() {
-  try {
-    await fs.mkdir(DATA_DIR, { recursive: true })
-    const raw = await fs.readFile(DATA_FILE, 'utf8')
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
-  } catch (err) {
-    if (err.code === 'ENOENT') {
-      return []
-    }
-    throw err
-  }
-}
-
-async function writeInvoices(invoices) {
-  await fs.mkdir(DATA_DIR, { recursive: true })
-  await fs.writeFile(DATA_FILE, JSON.stringify(invoices, null, 2), 'utf8')
-}
+// Initialize SQLite database & run automatic legacy migrations on boot
+getDb()
 
 function sendJson(res, statusCode, data) {
   res.writeHead(statusCode, {
@@ -59,7 +47,6 @@ function readJsonBody(req) {
 }
 
 async function translateEnToAr(text) {
-  // 1. Try Google Translate gtx endpoint
   try {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 2200)
@@ -79,7 +66,6 @@ async function translateEnToAr(text) {
     // Fall through to MyMemory
   }
 
-  // 2. Try MyMemory endpoint
   try {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 2200)
@@ -117,7 +103,57 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && pathname === '/api/health') {
-      sendJson(res, 200, { status: 'ok', service: 'air-dream-invoice-service' })
+      const stats = getDatabaseStats()
+      sendJson(res, 200, {
+        status: 'ok',
+        service: 'air-dream-invoice-service',
+        database: stats,
+      })
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/login') {
+      const payload = await readJsonBody(req)
+      const session = authenticateUser({
+        role: payload?.role,
+        identifier: payload?.identifier,
+        password: payload?.password,
+      })
+
+      if (!session) {
+        sendJson(res, 401, { error: 'Invalid username or password' })
+        return
+      }
+
+      sendJson(res, 200, session)
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/employees') {
+      sendJson(res, 200, listEmployees())
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/employees') {
+      const payload = await readJsonBody(req)
+      const result = createEmployee({
+        name: payload?.name,
+        username: payload?.username,
+        password: payload?.password,
+      })
+
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error })
+        return
+      }
+
+      sendJson(res, 201, result.employee)
+      return
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/employees/')) {
+      const id = decodeURIComponent(pathname.slice('/api/employees/'.length))
+      sendJson(res, 200, deleteEmployee(id))
       return
     }
 
@@ -134,7 +170,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/invoices') {
-      const invoices = await readInvoices()
+      const invoices = listInvoices({
+        employee: url.searchParams.get('employee') || undefined,
+        fromDate: url.searchParams.get('from') || undefined,
+        toDate: url.searchParams.get('to') || undefined,
+      })
       sendJson(res, 200, invoices)
       return
     }
@@ -146,25 +186,14 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const invoices = await readInvoices()
-      const record = {
-        ...payload,
-        id: payload.id || `inv-${Date.now()}`,
-        updatedAt: new Date().toISOString(),
-      }
-
-      const next = [record, ...invoices.filter((inv) => inv.id !== record.id)]
-      await writeInvoices(next)
+      const record = upsertInvoice(payload)
       sendJson(res, 201, record)
       return
     }
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/invoices/')) {
       const id = decodeURIComponent(pathname.slice('/api/invoices/'.length))
-      const invoices = await readInvoices()
-      const next = invoices.filter((inv) => inv.id !== id)
-      await writeInvoices(next)
-      sendJson(res, 200, { deleted: true, id })
+      sendJson(res, 200, deleteInvoice(id))
       return
     }
 

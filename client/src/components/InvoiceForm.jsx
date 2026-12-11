@@ -14,8 +14,10 @@ import {
   RefreshCw,
   Languages,
   Shuffle,
+  UserCheck,
 } from 'lucide-react'
 import {
+  computeEmployeeCommission,
   computeInvoiceSummary,
   formatMoney,
   generateInvoiceNumber,
@@ -29,12 +31,15 @@ import {
 export default function InvoiceForm({
   invoice,
   errors,
+  employeeNames = [],
+  lockedEmployeeName = '',
   onChange,
   onFillSample,
   onReset,
   onGenerateInvoice,
 }) {
   const summary = computeInvoiceSummary(invoice)
+  const commission = computeEmployeeCommission(invoice, summary)
   const currency = invoice.invoiceInfo?.currency || 'AED'
   const errorList = Object.values(errors || {})
 
@@ -62,10 +67,22 @@ export default function InvoiceForm({
   }
 
   const updateInvoiceInfo = (field, value) => {
-    onChange({
-      ...invoice,
-      invoiceInfo: { ...invoice.invoiceInfo, [field]: value },
-    })
+    onChange((prev) => ({
+      ...prev,
+      invoiceInfo: { ...prev.invoiceInfo, [field]: value },
+    }))
+  }
+
+  const updateEmployee = (field, value) => {
+    onChange((prev) => ({
+      ...prev,
+      employee: {
+        name: prev.employee?.name || '',
+        commissionType: prev.employee?.commissionType || 'percent_excl_vat',
+        commissionValue: prev.employee?.commissionValue ?? '5',
+        [field]: value,
+      },
+    }))
   }
 
   const updatePayment = (field, value) => {
@@ -76,10 +93,49 @@ export default function InvoiceForm({
   }
 
   const updateSignatures = (field, value) => {
-    onChange({
-      ...invoice,
-      signatures: { ...invoice.signatures, [field]: value },
+    onChange((prev) => ({
+      ...prev,
+      signatures: { ...prev.signatures, [field]: value },
+    }))
+  }
+
+  const updateEmiProvider = (provider) => {
+    onChange((prev) => {
+      const currentMethod = prev.payment?.method || ''
+      let nextMethod = currentMethod
+      if (provider === 'tamara' && (!currentMethod || currentMethod === 'Tabby EMI')) {
+        nextMethod = 'Tamara EMI'
+      } else if (provider === 'tabby' && (!currentMethod || currentMethod === 'Tamara EMI')) {
+        nextMethod = 'Tabby EMI'
+      } else if (
+        provider === 'none' &&
+        (currentMethod === 'Tamara EMI' || currentMethod === 'Tabby EMI')
+      ) {
+        nextMethod = ''
+      }
+
+      return {
+        ...prev,
+        emi: {
+          provider,
+          rate: prev.emi?.rate !== undefined && prev.emi?.rate !== '' ? prev.emi.rate : '8',
+        },
+        payment: {
+          ...prev.payment,
+          method: nextMethod,
+        },
+      }
     })
+  }
+
+  const updateEmiRate = (rateValue) => {
+    onChange((prev) => ({
+      ...prev,
+      emi: {
+        provider: prev.emi?.provider || 'tamara',
+        rate: rateValue,
+      },
+    }))
   }
 
   const updateItem = (index, field, value) => {
@@ -512,6 +568,119 @@ export default function InvoiceForm({
         </section>
       </div>
 
+      {/* Employee & Commission Tracking (Internal Only) */}
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="bg-[#0c2d57] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-bold text-sm">
+            <UserCheck className="w-4 h-4 text-sky-300" />
+            <span>Employee &amp; Commission Tracking</span>
+          </div>
+          <span className="text-[11px] font-semibold text-sky-200 bg-white/10 px-2.5 py-0.5 rounded-full">
+            Internal Only (Hidden on Customer Invoice)
+          </span>
+        </div>
+        <div className="p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+          <div className="md:col-span-5">
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Employee Name *
+            </label>
+            <input
+              type="text"
+              list="air-dream-employees"
+              placeholder="Select or type employee name"
+              readOnly={Boolean(lockedEmployeeName)}
+              value={lockedEmployeeName || invoice.employee?.name || ''}
+              onChange={(e) => {
+                if (!lockedEmployeeName) updateEmployee('name', e.target.value)
+              }}
+              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-medium outline-none transition ${
+                lockedEmployeeName
+                  ? 'bg-slate-100 text-slate-700 border-slate-200 cursor-not-allowed'
+                  : errors.employeeName
+                    ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
+                    : 'border-slate-300 focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100'
+              }`}
+            />
+            {!lockedEmployeeName && (
+              <datalist id="air-dream-employees">
+                {employeeNames.map((empName) => (
+                  <option key={empName} value={empName} />
+                ))}
+              </datalist>
+            )}
+            {errors.employeeName && !lockedEmployeeName && (
+              <p className="mt-1 text-xs font-medium text-rose-600">
+                {errors.employeeName}
+              </p>
+            )}
+            {!lockedEmployeeName && employeeNames.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {employeeNames.slice(0, 6).map((empName) => {
+                  const selected =
+                    (invoice.employee?.name || '').trim().toLowerCase() ===
+                    empName.toLowerCase()
+                  return (
+                    <button
+                      key={empName}
+                      type="button"
+                      onClick={() => updateEmployee('name', empName)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                        selected
+                          ? 'bg-[#0c2d57] text-white border-[#0c2d57]'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-200'
+                      }`}
+                    >
+                      {empName}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="md:col-span-3">
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Commission Type
+            </label>
+            <select
+              value={invoice.employee?.commissionType || 'percent_excl_vat'}
+              onChange={(e) => updateEmployee('commissionType', e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100"
+            >
+              <option value="percent_excl_vat">% of Sales (Excl. VAT)</option>
+              <option value="percent_grand">% of Grand Total</option>
+              <option value="fixed">Fixed Amount ({currency})</option>
+            </select>
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              {invoice.employee?.commissionType === 'fixed'
+                ? `Amount (${currency})`
+                : 'Commission (%)'}
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              placeholder="5"
+              value={invoice.employee?.commissionValue ?? '5'}
+              onChange={(e) => updateEmployee('commissionValue', e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Earned Commission
+            </label>
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-sm font-extrabold text-emerald-800 tabular-nums">
+              {formatMoney(commission.commissionAmount)} {currency}
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Section 4: Line Items Table */}
       <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="bg-[#0c2d57] text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -687,6 +856,99 @@ export default function InvoiceForm({
             </tbody>
           </table>
         </div>
+
+        {/* EMI Section: Tamara / Tabby */}
+        <div className="mx-5 mb-5 rounded-2xl border border-sky-200 bg-sky-50/60 p-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-extrabold text-[#0c1e3e]">
+                  EMI Installment Option (Tamara / Tabby)
+                </h3>
+                <span className="font-arabic text-xs font-bold text-[#0284c7]">
+                  (خيار التقسيط)
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Select Tamara or Tabby to add an editable EMI fee percentage (default 8%) to the invoice total.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Option Buttons */}
+              <div className="inline-flex rounded-xl bg-white p-1 border border-slate-200 shadow-2xs">
+                {[
+                  { id: 'none', label: 'No EMI' },
+                  { id: 'tamara', label: 'Tamara' },
+                  { id: 'tabby', label: 'Tabby' },
+                ].map((opt) => {
+                  const selected = (invoice.emi?.provider || 'none') === opt.id
+                  const activeCls =
+                    opt.id === 'tamara'
+                      ? 'bg-[#0c2d57] text-white shadow-xs'
+                      : opt.id === 'tabby'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-slate-700 text-white shadow-xs'
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateEmiProvider(opt.id)}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                        selected ? activeCls : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Editable Percentage Input */}
+              <div className="flex items-center gap-2 bg-white rounded-xl border border-slate-200 px-3 py-1.5">
+                <label className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                  EMI %
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  disabled={!summary.emiActive}
+                  value={invoice.emi?.rate ?? '8'}
+                  onChange={(e) => updateEmiRate(e.target.value)}
+                  className="w-16 rounded-lg border border-slate-300 px-2 py-1 text-sm font-extrabold text-center outline-none focus:border-[#0284c7] disabled:bg-slate-100 disabled:text-slate-400"
+                />
+                <span className="text-xs font-bold text-slate-500">%</span>
+              </div>
+
+              {/* Live EMI Fee Display */}
+              <div
+                className={`rounded-xl border px-3.5 py-2 text-xs font-extrabold tabular-nums ${
+                  summary.emiActive
+                    ? 'bg-white border-sky-300 text-[#0c1e3e]'
+                    : 'bg-slate-100 border-slate-200 text-slate-400'
+                }`}
+              >
+                {summary.emiActive ? (
+                  <span>
+                    {summary.emiProvider === 'tamara' ? 'Tamara' : 'Tabby'} Fee:{' '}
+                    <span className="text-[#0284c7]">
+                      +{formatMoney(summary.emiAmount)} {currency}
+                    </span>
+                    {summary.grandTotal > 0 && (
+                      <span className="ml-2 text-[11px] font-semibold text-slate-500">
+                        (4 × {formatMoney(summary.grandTotal / 4)} {currency})
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span>EMI Fee: 0.00 {currency}</span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Section 5 & 6: Payment Details + Live Totals & Signatures */}
@@ -720,6 +982,8 @@ export default function InvoiceForm({
                 <option value="Bank Transfer">Bank Transfer</option>
                 <option value="Cash">Cash</option>
                 <option value="Credit / Debit Card">Credit / Debit Card</option>
+                <option value="Tamara EMI">Tamara EMI</option>
+                <option value="Tabby EMI">Tabby EMI</option>
                 <option value="Cheque">Cheque</option>
                 <option value="Online Payment Link">Online Payment Link</option>
               </select>
@@ -831,6 +1095,12 @@ export default function InvoiceForm({
                 label="VAT / ضريبة القيمة المضافة"
                 value={`${formatMoney(summary.totalVat)} ${currency}`}
               />
+              {summary.emiActive && (
+                <SummaryLine
+                  label={`${summary.emiProvider === 'tamara' ? 'Tamara' : 'Tabby'} EMI (${summary.emiRate}%)`}
+                  value={`+${formatMoney(summary.emiAmount)} ${currency}`}
+                />
+              )}
               <div className="rounded-xl bg-[#0ea5e9] text-white px-4 py-3 flex items-center justify-between font-extrabold text-base shadow-sm">
                 <span>Grand Total</span>
                 <span className="tabular-nums">

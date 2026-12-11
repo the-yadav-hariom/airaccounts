@@ -8,6 +8,13 @@ export const DEFAULT_COMPANY = {
   trn: '',
 }
 
+export const DEFAULT_EMPLOYEES = [
+  'Hariom Kumar',
+  'Ahmed Al Mansoori',
+  'Sara Khan',
+  'Mohammed Ali',
+]
+
 export const DEFAULT_ITEMS = [
   {
     id: 'row-1',
@@ -90,6 +97,15 @@ export function createInitialInvoice() {
       dueDate: today,
       currency: 'AED',
     },
+    employee: {
+      name: '',
+      commissionType: 'percent_excl_vat',
+      commissionValue: '5',
+    },
+    emi: {
+      provider: 'none', // 'none' | 'tamara' | 'tabby'
+      rate: '8',
+    },
     items: DEFAULT_ITEMS.map((item) => ({ ...item })),
     payment: {
       method: '',
@@ -125,6 +141,15 @@ export function createSampleInvoice() {
       dateOfSupply: today,
       dueDate: today,
       currency: 'AED',
+    },
+    employee: {
+      name: 'Hariom Kumar',
+      commissionType: 'percent_excl_vat',
+      commissionValue: '5',
+    },
+    emi: {
+      provider: 'none',
+      rate: '8',
     },
     items: [
       {
@@ -215,15 +240,21 @@ export function computeInvoiceSummary(invoice) {
   let totalDiscount = 0
   let totalExclVat = 0
   let totalVat = 0
-  let grandTotal = 0
+  let itemsGrandTotal = 0
 
   for (const row of rows) {
     subtotal += row.calc.gross
     totalDiscount += row.calc.discount
     totalExclVat += row.calc.taxableAmount
     totalVat += row.calc.vatAmount
-    grandTotal += row.calc.total
+    itemsGrandTotal += row.calc.total
   }
+
+  const emiProvider = invoice.emi?.provider || 'none'
+  const emiActive = emiProvider === 'tamara' || emiProvider === 'tabby'
+  const emiRate = emiActive ? Math.max(0, toNumber(invoice.emi?.rate ?? 8)) : 0
+  const emiAmount = emiActive ? itemsGrandTotal * (emiRate / 100) : 0
+  const grandTotal = itemsGrandTotal + emiAmount
 
   const amountPaid = Math.max(0, toNumber(invoice.payment?.amountPaid))
   const balanceDue = grandTotal - amountPaid
@@ -234,10 +265,221 @@ export function computeInvoiceSummary(invoice) {
     totalDiscount,
     totalExclVat,
     totalVat,
+    itemsGrandTotal,
+    emiProvider,
+    emiActive,
+    emiRate,
+    emiAmount,
     grandTotal,
     amountPaid,
     balanceDue,
   }
+}
+
+export function computeEmployeeCommission(invoice, existingSummary = null) {
+  const summary = existingSummary || computeInvoiceSummary(invoice)
+  const emp = invoice.employee || {}
+  const name = (emp.name || '').trim()
+  const commissionType = emp.commissionType || 'percent_excl_vat'
+  const rawValue = Math.max(0, toNumber(emp.commissionValue))
+
+  let commissionAmount = 0
+  if (name || rawValue > 0) {
+    if (commissionType === 'fixed') {
+      commissionAmount = rawValue
+    } else if (commissionType === 'percent_grand') {
+      commissionAmount = summary.grandTotal * (rawValue / 100)
+    } else {
+      commissionAmount = summary.totalExclVat * (rawValue / 100)
+    }
+  }
+
+  // Only count commission if employee is assigned or commission explicitly > 0 with employee
+  if (!name) {
+    commissionAmount = 0
+  }
+
+  return {
+    employeeName: name || 'Unassigned',
+    isAssigned: Boolean(name),
+    commissionType,
+    commissionValue: rawValue,
+    commissionAmount,
+  }
+}
+
+export function getInvoiceDateISO(invoice) {
+  return (
+    invoice.invoiceInfo?.invoiceDate ||
+    (invoice.updatedAt ? invoice.updatedAt.slice(0, 10) : '') ||
+    ''
+  )
+}
+
+export function filterInvoicesByDateRange(invoices, fromDate, toDate) {
+  return (invoices || []).filter((inv) => {
+    const d = getInvoiceDateISO(inv)
+    if (!d) return !fromDate && !toDate
+    if (fromDate && d < fromDate) return false
+    if (toDate && d > toDate) return false
+    return true
+  })
+}
+
+export function collectEmployeeNames(invoices, extraNames = []) {
+  const seen = new Map()
+  for (const name of [...DEFAULT_EMPLOYEES, ...(extraNames || [])]) {
+    const clean = (name || '').trim()
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.set(clean.toLowerCase(), clean)
+    }
+  }
+  for (const inv of invoices || []) {
+    const clean = (inv.employee?.name || '').trim()
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.set(clean.toLowerCase(), clean)
+    }
+  }
+  return [...seen.values()]
+}
+
+export function computeEmployeeStats(invoices) {
+  const map = new Map()
+
+  for (const inv of invoices || []) {
+    const summary = computeInvoiceSummary(inv)
+    const comm = computeEmployeeCommission(inv, summary)
+    const key = comm.employeeName.toLowerCase()
+
+    if (!map.has(key)) {
+      map.set(key, {
+        name: comm.employeeName,
+        isAssigned: comm.isAssigned,
+        invoiceCount: 0,
+        totalExclVat: 0,
+        totalVat: 0,
+        grandTotal: 0,
+        amountPaid: 0,
+        balanceDue: 0,
+        totalCommission: 0,
+        invoices: [],
+      })
+    }
+
+    const bucket = map.get(key)
+    bucket.invoiceCount += 1
+    bucket.totalExclVat += summary.totalExclVat
+    bucket.totalVat += summary.totalVat
+    bucket.grandTotal += summary.grandTotal
+    bucket.amountPaid += summary.amountPaid
+    bucket.balanceDue += summary.balanceDue
+    bucket.totalCommission += comm.commissionAmount
+    bucket.invoices.push({
+      invoice: inv,
+      summary,
+      commission: comm,
+      date: getInvoiceDateISO(inv),
+    })
+  }
+
+  return [...map.values()].sort((a, b) => b.totalCommission - a.totalCommission)
+}
+
+const MONTH_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+]
+
+export function computeCompanyMonthlyStats(invoices, year) {
+  const targetYear = String(year)
+  const months = MONTH_LABELS.map((label, idx) => ({
+    monthIndex: idx,
+    label,
+    invoiceCount: 0,
+    subtotal: 0,
+    totalDiscount: 0,
+    totalExclVat: 0,
+    totalVat: 0,
+    grandTotal: 0,
+    amountPaid: 0,
+    balanceDue: 0,
+    totalCommission: 0,
+    netCompanyEarnings: 0,
+  }))
+
+  for (const inv of invoices || []) {
+    const d = getInvoiceDateISO(inv)
+    if (!d || !d.startsWith(targetYear)) continue
+    const monthNum = Number(d.slice(5, 7))
+    if (!monthNum || monthNum < 1 || monthNum > 12) continue
+
+    const summary = computeInvoiceSummary(inv)
+    const comm = computeEmployeeCommission(inv, summary)
+    const m = months[monthNum - 1]
+    m.invoiceCount += 1
+    m.subtotal += summary.subtotal
+    m.totalDiscount += summary.totalDiscount
+    m.totalExclVat += summary.totalExclVat
+    m.totalVat += summary.totalVat
+    m.grandTotal += summary.grandTotal
+    m.amountPaid += summary.amountPaid
+    m.balanceDue += summary.balanceDue
+    m.totalCommission += comm.commissionAmount
+    m.netCompanyEarnings = m.totalExclVat - m.totalCommission
+  }
+
+  return months
+}
+
+export function computeCompanyYearlyStats(invoices) {
+  const yearMap = new Map()
+
+  for (const inv of invoices || []) {
+    const d = getInvoiceDateISO(inv)
+    const year = d && /^\d{4}/.test(d) ? d.slice(0, 4) : String(new Date().getFullYear())
+
+    if (!yearMap.has(year)) {
+      yearMap.set(year, {
+        year,
+        invoiceCount: 0,
+        subtotal: 0,
+        totalDiscount: 0,
+        totalExclVat: 0,
+        totalVat: 0,
+        grandTotal: 0,
+        amountPaid: 0,
+        balanceDue: 0,
+        totalCommission: 0,
+        netCompanyEarnings: 0,
+      })
+    }
+
+    const summary = computeInvoiceSummary(inv)
+    const comm = computeEmployeeCommission(inv, summary)
+    const bucket = yearMap.get(year)
+    bucket.invoiceCount += 1
+    bucket.subtotal += summary.subtotal
+    bucket.totalDiscount += summary.totalDiscount
+    bucket.totalExclVat += summary.totalExclVat
+    bucket.totalVat += summary.totalVat
+    bucket.grandTotal += summary.grandTotal
+    bucket.amountPaid += summary.amountPaid
+    bucket.balanceDue += summary.balanceDue
+    bucket.totalCommission += comm.commissionAmount
+    bucket.netCompanyEarnings = bucket.totalExclVat - bucket.totalCommission
+  }
+
+  return [...yearMap.values()].sort((a, b) => Number(b.year) - Number(a.year))
 }
 
 export function getPaymentStatus(summary) {
@@ -289,6 +531,9 @@ export function validateInvoice(invoice) {
   if (!invoice.invoiceInfo?.dueDate?.trim()) {
     errors.dueDate = 'Due Date is required'
   }
+  if (!invoice.employee?.name?.trim()) {
+    errors.employeeName = 'Employee Name is required for commission tracking'
+  }
   if (!invoice.payment?.method?.trim()) {
     errors.paymentMethod = 'Payment Method is required'
   }
@@ -326,6 +571,11 @@ export function buildWhatsAppShareText(invoice, summary) {
       ),
     ``,
     `*Grand Total:* ${formatMoney(summary.grandTotal)} ${currency}`,
+    ...(summary.emiActive
+      ? [
+          `*EMI (${summary.emiProvider === 'tamara' ? 'Tamara' : 'Tabby'} ${summary.emiRate}%):* ${formatMoney(summary.emiAmount)} ${currency}`,
+        ]
+      : []),
     `*Amount Paid:* ${formatMoney(summary.amountPaid)} ${currency}`,
     `*Balance Due:* ${formatMoney(summary.balanceDue)} ${currency}`,
     ``,
