@@ -19,6 +19,18 @@ const DEFAULT_SEED_USERS = [
   { id: 'emp-4', role: 'employee', name: 'Mohammed Ali', username: 'mohammed', password: 'emp123' },
 ]
 
+const DEFAULT_SEED_PRODUCTS = [
+  { id: 'prod-1', nameEn: 'Umrah by Bus', nameAr: 'عمرة بالحافلة', category: 'umrah', commissionMode: 'fixed', commissionValue: 25, defaultPrice: 1090, defaultCost: 1040, sortOrder: 1 },
+  { id: 'prod-2', nameEn: 'Umrah by Air', nameAr: 'عمرة جواً', category: 'umrah', commissionMode: 'fixed', commissionValue: 60, defaultPrice: 3200, defaultCost: 2950, sortOrder: 2 },
+  { id: 'prod-3', nameEn: 'Desert Safari', nameAr: 'سفاري الصحراء', category: 'safari', commissionMode: 'fixed', commissionValue: 15, defaultPrice: 150, defaultCost: 110, sortOrder: 3 },
+  { id: 'prod-4', nameEn: 'Marina Cruise', nameAr: 'رحلة بحرية في مارينا', category: 'cruise', commissionMode: 'fixed', commissionValue: 10, defaultPrice: 120, defaultCost: 90, sortOrder: 4 },
+  { id: 'prod-5', nameEn: 'Abu Dhabi City Tour', nameAr: 'جولة في مدينة أبوظبي', category: 'tour', commissionMode: 'fixed', commissionValue: 15, defaultPrice: 220, defaultCost: 175, sortOrder: 5 },
+  { id: 'prod-6', nameEn: 'Baku Tour', nameAr: 'جولة باكو', category: 'tour', commissionMode: 'fixed', commissionValue: 100, defaultPrice: 2450, defaultCost: 2150, sortOrder: 6 },
+  { id: 'prod-7', nameEn: 'Airline Tickets', nameAr: 'تذاكر الطيران', category: 'ticket', commissionMode: 'custom', commissionValue: 0, defaultPrice: 0, defaultCost: 0, sortOrder: 7 },
+  { id: 'prod-8', nameEn: 'Visa Assistance', nameAr: 'مساعدة التأشيرات', category: 'visa', commissionMode: 'custom', commissionValue: 0, defaultPrice: 0, defaultCost: 0, sortOrder: 8 },
+  { id: 'prod-9', nameEn: 'Hotel Booking', nameAr: 'حجز فندقي', category: 'hotel', commissionMode: 'custom', commissionValue: 0, defaultPrice: 0, defaultCost: 0, sortOrder: 9 },
+]
+
 function hashPassword(plainText) {
   const salt = crypto.randomBytes(16).toString('hex')
   const derived = crypto.scryptSync(String(plainText), salt, 64).toString('hex')
@@ -188,6 +200,20 @@ export function getDb() {
     CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(invoice_date);
     CREATE INDEX IF NOT EXISTS idx_invoices_employee ON invoices(employee_name);
     CREATE INDEX IF NOT EXISTS idx_invoices_no ON invoices(invoice_no);
+
+    CREATE TABLE IF NOT EXISTS products (
+      id TEXT PRIMARY KEY,
+      name_en TEXT NOT NULL,
+      name_ar TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'tour',
+      commission_mode TEXT NOT NULL DEFAULT 'fixed' CHECK(commission_mode IN ('fixed', 'custom', 'percent')),
+      commission_value REAL NOT NULL DEFAULT 0,
+      default_price REAL NOT NULL DEFAULT 0,
+      default_cost REAL NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 100,
+      updated_at TEXT NOT NULL
+    );
   `)
 
   dbInstance = db
@@ -243,6 +269,31 @@ function seedAndMigrate(db) {
       }
     } catch {
       // Ignore invalid legacy JSON
+    }
+  }
+
+  // 3. Seed default Products & Commission catalog if empty
+  const productCount = db.prepare('SELECT COUNT(*) AS cnt FROM products').get().cnt
+  if (productCount === 0) {
+    const insertProd = db.prepare(`
+      INSERT OR IGNORE INTO products (
+        id, name_en, name_ar, category, commission_mode, commission_value,
+        default_price, default_cost, active, sort_order, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `)
+    for (const p of DEFAULT_SEED_PRODUCTS) {
+      insertProd.run(
+        p.id,
+        p.nameEn,
+        p.nameAr,
+        p.category,
+        p.commissionMode,
+        p.commissionValue,
+        p.defaultPrice,
+        p.defaultCost,
+        p.sortOrder,
+        now
+      )
     }
   }
 }
@@ -475,6 +526,107 @@ export function deleteInvoice(id) {
   return { deleted: info.changes > 0, id }
 }
 
+export function listProducts() {
+  const db = getDb()
+  return db
+    .prepare(
+      `
+      SELECT
+        id,
+        name_en AS nameEn,
+        name_ar AS nameAr,
+        category,
+        commission_mode AS commissionMode,
+        commission_value AS commissionValue,
+        default_price AS defaultPrice,
+        default_cost AS defaultCost,
+        active,
+        sort_order AS sortOrder,
+        updated_at AS updatedAt
+      FROM products
+      ORDER BY sort_order ASC, name_en ASC
+      `
+    )
+    .all()
+    .map((r) => ({ ...r, active: Boolean(r.active) }))
+}
+
+export function upsertProduct(payload) {
+  const db = getDb()
+  const now = new Date().toISOString()
+  const nameEn = String(payload?.nameEn || '').trim()
+  if (!nameEn) {
+    return { error: 'Service name is required', status: 400 }
+  }
+
+  const id = payload.id || `prod-${Date.now()}`
+  const nameAr = String(payload.nameAr || '').trim()
+  const category = String(payload.category || 'tour').trim()
+  const commissionMode = ['fixed', 'custom', 'percent'].includes(payload.commissionMode)
+    ? payload.commissionMode
+    : 'fixed'
+  const commissionValue = Math.max(0, toNumber(payload.commissionValue))
+  const defaultPrice = Math.max(0, toNumber(payload.defaultPrice))
+  const defaultCost = Math.max(0, toNumber(payload.defaultCost))
+  const active = payload.active === false ? 0 : 1
+  const sortOrder = Math.max(0, Math.round(toNumber(payload.sortOrder || 100)))
+
+  db.prepare(
+    `
+    INSERT INTO products (
+      id, name_en, name_ar, category, commission_mode, commission_value,
+      default_price, default_cost, active, sort_order, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name_en = excluded.name_en,
+      name_ar = excluded.name_ar,
+      category = excluded.category,
+      commission_mode = excluded.commission_mode,
+      commission_value = excluded.commission_value,
+      default_price = excluded.default_price,
+      default_cost = excluded.default_cost,
+      active = excluded.active,
+      sort_order = excluded.sort_order,
+      updated_at = excluded.updated_at
+    `
+  ).run(
+    id,
+    nameEn,
+    nameAr,
+    category,
+    commissionMode,
+    commissionValue,
+    defaultPrice,
+    defaultCost,
+    active,
+    sortOrder,
+    now
+  )
+
+  return {
+    status: 201,
+    product: {
+      id,
+      nameEn,
+      nameAr,
+      category,
+      commissionMode,
+      commissionValue,
+      defaultPrice,
+      defaultCost,
+      active: Boolean(active),
+      sortOrder,
+      updatedAt: now,
+    },
+  }
+}
+
+export function deleteProduct(id) {
+  const db = getDb()
+  const info = db.prepare('DELETE FROM products WHERE id = ?').run(id)
+  return { deleted: info.changes > 0, id }
+}
+
 export function getDatabaseStats() {
   const db = getDb()
   const invoiceCount = db.prepare('SELECT COUNT(*) AS cnt FROM invoices').get().cnt
@@ -482,6 +634,7 @@ export function getDatabaseStats() {
     .prepare(`SELECT COUNT(*) AS cnt FROM users WHERE role = 'employee'`)
     .get().cnt
   const itemCount = db.prepare('SELECT COUNT(*) AS cnt FROM invoice_items').get().cnt
+  const productCount = db.prepare('SELECT COUNT(*) AS cnt FROM products').get().cnt
 
   return {
     engine: 'sqlite',
@@ -489,5 +642,6 @@ export function getDatabaseStats() {
     invoiceCount,
     employeeCount,
     itemCount,
+    productCount,
   }
 }

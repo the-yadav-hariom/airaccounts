@@ -4,11 +4,14 @@ import {
   createEmployee,
   deleteEmployee,
   deleteInvoice,
+  deleteProduct,
   getDatabaseStats,
   getDb,
   listEmployees,
   listInvoices,
+  listProducts,
   upsertInvoice,
+  upsertProduct,
 } from './db.js'
 
 const PORT = Number(process.env.PORT) || 5000
@@ -154,6 +157,28 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'DELETE' && pathname.startsWith('/api/employees/')) {
       const id = decodeURIComponent(pathname.slice('/api/employees/'.length))
       sendJson(res, 200, deleteEmployee(id))
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/products') {
+      sendJson(res, 200, listProducts())
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/products') {
+      const payload = await readJsonBody(req)
+      const result = upsertProduct(payload)
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error })
+        return
+      }
+      sendJson(res, 201, result.product)
+      return
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/products/')) {
+      const id = decodeURIComponent(pathname.slice('/api/products/'.length))
+      sendJson(res, 200, deleteProduct(id))
       return
     }
 

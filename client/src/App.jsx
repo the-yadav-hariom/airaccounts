@@ -8,7 +8,6 @@ import {
   X,
   Trash2,
   Eye,
-  Plane,
   Save,
   Copy,
   Check,
@@ -17,14 +16,27 @@ import {
   Users,
   BarChart3,
   LogOut,
-  ShieldCheck,
-  UserCheck,
+  Home,
+  Bell,
+  Globe,
+  Menu,
+  User,
+  Tag,
+  Calculator,
 } from 'lucide-react'
+import { AirDreamLogo } from './components/BrandArtwork'
 import LoginPage from './components/LoginPage'
+import OverviewDashboard from './components/OverviewDashboard'
 import InvoiceForm from './components/InvoiceForm'
 import InvoicePreview from './components/InvoicePreview'
 import EmployeeDashboard from './components/EmployeeDashboard'
 import CompanyDashboard from './components/CompanyDashboard'
+import ProductsCommission from './components/ProductsCommission'
+import CommissionCalculator from './components/CommissionCalculator'
+import {
+  loadLocalProducts,
+  saveLocalProducts,
+} from './utils/products'
 import {
   authenticateLocal,
   loadAuthSession,
@@ -36,7 +48,6 @@ import {
   buildWhatsAppShareText,
   collectEmployeeNames,
   computeEmployeeCommission,
-  computeEmployeeStats,
   computeInvoiceSummary,
   createInitialInvoice,
   createSampleInvoice,
@@ -58,32 +69,35 @@ function makeBlankForSession(session) {
 export default function App() {
   const [session, setSession] = useState(loadAuthSession)
   const [users, setUsers] = useState(loadLocalUsers)
+  const [products, setProducts] = useState(loadLocalProducts)
+  const [calculatorPreset, setCalculatorPreset] = useState(null)
   const [invoice, setInvoice] = useState(() => makeBlankForSession(loadAuthSession()))
   const [errors, setErrors] = useState({})
-  const [activeSection, setActiveSection] = useState('generate') // 'generate' | 'employee' | 'company'
+  const [activeSection, setActiveSection] = useState('dashboard') // 'dashboard' | 'generate' | 'products' | 'calculator' | 'employee' | 'company'
   const [viewMode, setViewMode] = useState('form') // 'form' | 'invoice'
   const [selectedEmployeeForDash, setSelectedEmployeeForDash] = useState('ALL')
   const [savedInvoices, setSavedInvoices] = useState([])
   const [showHistory, setShowHistory] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [saveNotice, setSaveNotice] = useState('')
   const [copiedSummary, setCopiedSummary] = useState(false)
   const [apiOnline, setApiOnline] = useState(false)
 
-  // Load saved invoices & employee directory from service API or localStorage fallback
+  // Load saved invoices & employee directory from SQLite API or localStorage fallback
   useEffect(() => {
     let active = true
     async function loadInitialData() {
       try {
-        const [invRes, empRes] = await Promise.all([
+        const [invRes, empRes, prodRes] = await Promise.all([
           fetch('/api/invoices'),
           fetch('/api/employees'),
+          fetch('/api/products'),
         ])
 
         if (invRes.ok) {
           const data = await invRes.json()
           let merged = Array.isArray(data) ? data : []
 
-          // Sync any locally-created offline invoices into SQLite database
           try {
             const localRaw = localStorage.getItem(STORAGE_KEY)
             const localList = localRaw ? JSON.parse(localRaw) : []
@@ -119,11 +133,20 @@ export default function App() {
             setUsers((prev) => {
               const admins = prev.filter((u) => u.role === 'admin')
               const mergedEmployees = empData.map((e) => {
-                const localMatch = prev.find((p) => p.id === e.id || p.username === e.username)
+                const localMatch = prev.find(
+                  (p) => p.id === e.id || p.username === e.username
+                )
                 return { ...e, password: localMatch?.password || 'emp123' }
               })
               return [...admins, ...mergedEmployees]
             })
+          }
+        }
+        if (prodRes.ok) {
+          const prodData = await prodRes.json()
+          if (active && Array.isArray(prodData) && prodData.length > 0) {
+            setProducts(prodData)
+            saveLocalProducts(prodData)
           }
         }
         if (invRes.ok) return
@@ -163,7 +186,6 @@ export default function App() {
     [savedInvoices, employeeAccounts]
   )
 
-  // Invoices visible in Saved drawer & personal stats (Admin sees all; Employee sees own)
   const visibleInvoices = useMemo(() => {
     if (isAdmin) return savedInvoices
     if (!lockedEmployeeName) return []
@@ -174,21 +196,10 @@ export default function App() {
     )
   }, [isAdmin, lockedEmployeeName, savedInvoices])
 
-  const dashboardOverview = useMemo(() => {
-    const empStats = computeEmployeeStats(visibleInvoices)
-    let totalRevenueExclVat = 0
-    let totalCommission = 0
-    for (const inv of visibleInvoices) {
-      const sum = computeInvoiceSummary(inv)
-      const comm = computeEmployeeCommission(inv, sum)
-      totalRevenueExclVat += sum.totalExclVat
-      totalCommission += comm.commissionAmount
-    }
-    return {
-      activeEmployees: empStats.filter((e) => e.isAssigned).length,
-      totalRevenueExclVat,
-      totalCommission,
-    }
+  const unpaidCount = useMemo(() => {
+    return visibleInvoices.filter(
+      (inv) => getPaymentStatus(computeInvoiceSummary(inv)) !== 'PAID'
+    ).length
   }, [visibleInvoices])
 
   const handleLogin = async ({ role, identifier, password }) => {
@@ -204,7 +215,7 @@ export default function App() {
         setSession(userSession)
         saveAuthSession(userSession)
         setInvoice(makeBlankForSession(userSession))
-        setActiveSection('generate')
+        setActiveSection('dashboard')
         setViewMode('form')
         setErrors({})
         return { ok: true }
@@ -225,7 +236,7 @@ export default function App() {
     setSession(localSession)
     saveAuthSession(localSession)
     setInvoice(makeBlankForSession(localSession))
-    setActiveSection('generate')
+    setActiveSection('dashboard')
     setViewMode('form')
     setErrors({})
     return { ok: true }
@@ -235,8 +246,9 @@ export default function App() {
     setSession(null)
     saveAuthSession(null)
     setShowHistory(false)
+    setMobileMenuOpen(false)
     setErrors({})
-    setActiveSection('generate')
+    setActiveSection('dashboard')
     setViewMode('form')
     setInvoice(createInitialInvoice())
   }
@@ -308,6 +320,127 @@ export default function App() {
       saveLocalUsers(next)
       return next
     })
+  }
+
+  const handleSaveProduct = async (productPayload) => {
+    const cleanName = (productPayload?.nameEn || '').trim()
+    if (!cleanName) {
+      return { ok: false, error: 'Service name is required' }
+    }
+
+    let savedProd = {
+      ...productPayload,
+      id: productPayload.id || `prod-${Date.now()}`,
+      nameEn: cleanName,
+      updatedAt: new Date().toISOString(),
+    }
+
+    try {
+      const res = await fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(savedProd),
+      })
+      if (res.ok) {
+        savedProd = await res.json()
+      } else if (res.status === 400) {
+        const err = await res.json().catch(() => ({}))
+        return { ok: false, error: err.error || 'Could not save product' }
+      }
+    } catch {
+      // Offline fallback
+    }
+
+    setProducts((prev) => {
+      const exists = prev.some((p) => p.id === savedProd.id)
+      const next = exists
+        ? prev.map((p) => (p.id === savedProd.id ? savedProd : p))
+        : [...prev, savedProd]
+      saveLocalProducts(next)
+      return next
+    })
+    return { ok: true }
+  }
+
+  const handleDeleteProduct = async (id) => {
+    try {
+      await fetch(`/api/products/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      })
+    } catch {
+      // Offline fallback
+    }
+    setProducts((prev) => {
+      const next = prev.filter((p) => p.id !== id)
+      saveLocalProducts(next)
+      return next
+    })
+  }
+
+  const handleCalculateProduct = (prod) => {
+    setCalculatorPreset({ ...prod, _nonce: Date.now() })
+    setActiveSection('calculator')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const handleCreateInvoiceFromProduct = (prod) => {
+    const nextInv = makeBlankForSession(session)
+    nextInv.items = [
+      {
+        id: `row-${Date.now()}`,
+        descriptionEn: prod.nameEn || '',
+        descriptionAr: prod.nameAr || '',
+        arManual: Boolean(prod.nameAr),
+        qty: '1',
+        unitPrice: prod.defaultPrice > 0 ? String(prod.defaultPrice) : '',
+        discount: '0',
+        vatRate: '5',
+      },
+    ]
+    if (prod.commissionMode === 'fixed') {
+      nextInv.employee = {
+        ...nextInv.employee,
+        commissionType: 'fixed',
+        commissionValue: String(prod.commissionValue ?? 0),
+      }
+    } else if (prod.commissionMode === 'percent') {
+      nextInv.employee = {
+        ...nextInv.employee,
+        commissionType: 'percent_excl_vat',
+        commissionValue: String(prod.commissionValue ?? 5),
+      }
+    }
+    setInvoice(nextInv)
+    setErrors({})
+    setActiveSection('generate')
+    setViewMode('form')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const handleApplyDealToInvoice = (deal) => {
+    const nextInv = makeBlankForSession(session)
+    nextInv.items = [
+      {
+        id: `row-${Date.now()}`,
+        descriptionEn: deal.nameEn || 'Travel Package',
+        descriptionAr: deal.nameAr || 'باقة سفر',
+        arManual: Boolean(deal.nameAr),
+        qty: '1',
+        unitPrice: deal.sellingPrice > 0 ? String(deal.sellingPrice) : '',
+        discount: '0',
+        vatRate: '5',
+      },
+    ]
+    nextInv.employee = {
+      ...nextInv.employee,
+      commissionType: 'fixed',
+      commissionValue: String(deal.agentCommission ?? 0),
+    }
+    setInvoice(nextInv)
+    setErrors({})
+    setActiveSection('generate')
+    setViewMode('form')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const persistLocal = (list) => {
@@ -420,6 +553,7 @@ export default function App() {
     setErrors({})
     setActiveSection('generate')
     setViewMode('form')
+    setMobileMenuOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -451,6 +585,7 @@ export default function App() {
     setActiveSection('generate')
     setViewMode(mode)
     setShowHistory(false)
+    setMobileMenuOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -482,7 +617,12 @@ export default function App() {
     window.print()
   }
 
-  // Gate the app behind the 2-portal LoginPage when not signed in
+  const navigateTo = (section) => {
+    setActiveSection(section)
+    setMobileMenuOpen(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   if (!session) {
     return (
       <LoginPage employeeOptions={employeeAccounts} onLogin={handleLogin} />
@@ -498,291 +638,407 @@ export default function App() {
     DRAFT: 'bg-slate-100 text-slate-700 border-slate-200',
   }
 
-  return (
-    <div className="min-h-screen bg-slate-100 flex flex-col">
-      {/* Top App Navbar (Hidden during print) */}
-      <header className="no-print sticky top-0 z-30 bg-[#0c2d57] text-white shadow-md border-b border-sky-400/20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#0ea5e9] flex items-center justify-center shadow-sm">
-              <Plane className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-sm sm:text-base font-extrabold tracking-tight leading-tight">
-                Air Dream Travel &amp; Tourism
-              </h1>
-              <p className="text-[11px] text-sky-200 font-medium">
-                Accounts, Tax Invoice &amp; Commission Portal{' '}
-                {apiOnline ? '• Connected to Service' : '• Local Mode'}
-              </p>
-            </div>
-          </div>
+  const navItems = [
+    { id: 'dashboard', label: 'Dashboard', icon: Home },
+    { id: 'generate', label: 'Generate Invoice', icon: FilePlus2 },
+    { id: 'products', label: 'Products & Commission', icon: Tag },
+    { id: 'calculator', label: 'Commission Calculator', icon: Calculator },
+    {
+      id: 'employee',
+      label: isAdmin ? 'Employee Dashboard' : 'My Commissions',
+      icon: Users,
+    },
+    ...(isAdmin
+      ? [{ id: 'company', label: 'Company Dashboard', icon: BarChart3 }]
+      : []),
+  ]
 
-          <div className="flex items-center gap-2">
-            {activeSection === 'generate' && (
-              <div className="hidden lg:flex bg-[#071d3a] p-1 rounded-xl border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('form')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    viewMode === 'form'
-                      ? 'bg-[#0ea5e9] text-white shadow-sm'
-                      : 'text-sky-100 hover:text-white'
-                  }`}
-                >
-                  1. Invoice Form
-                </button>
-                <button
-                  type="button"
-                  onClick={handleGenerateInvoice}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    viewMode === 'invoice'
-                      ? 'bg-[#0ea5e9] text-white shadow-sm'
-                      : 'text-sky-100 hover:text-white'
-                  }`}
-                >
-                  2. Customer Invoice
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowHistory(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold transition cursor-pointer"
-            >
-              <History className="w-4 h-4 text-sky-300" />
-              <span className="hidden sm:inline">Saved</span>
-              <span className="px-1.5 py-0.5 rounded-md bg-[#0ea5e9] text-[10px]">
-                {visibleInvoices.length}
-              </span>
-            </button>
-
-            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs font-bold">
-              {isAdmin ? (
-                <ShieldCheck className="w-4 h-4 text-amber-300" />
-              ) : (
-                <UserCheck className="w-4 h-4 text-sky-300" />
-              )}
-              <span>{isAdmin ? 'Admin' : session.name}</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="Logout"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/85 hover:bg-rose-500 text-xs font-bold transition cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-              <span className="hidden sm:inline">Logout</span>
-            </button>
+  const sidebarContent = (
+    <div className="h-full flex flex-col justify-between bg-[#07254e] text-white select-none">
+      <div>
+        {/* Sidebar Brand Header */}
+        <div className="px-4 pt-5 pb-4 flex flex-col items-center text-center border-b border-white/10">
+          <div className="w-full rounded-2xl bg-white px-4 py-2.5 shadow-md flex items-center justify-center transition-transform duration-300 hover:scale-[1.02]">
+            <AirDreamLogo compact />
           </div>
         </div>
-      </header>
 
-      {/* Main Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-7">
-        {/* Section Cards Navigation Hub (Hidden during print) */}
-        <section
-          className={`no-print grid grid-cols-1 ${
-            isAdmin ? 'md:grid-cols-3' : 'md:grid-cols-2'
-          } gap-4 mb-6`}
-        >
-          <SectionCard
-            active={activeSection === 'generate'}
-            icon={<FilePlus2 className="w-6 h-6" />}
-            title="Generate Invoice"
-            subtitle="Create bilingual Tax Invoice, auto-Arabic & track commission"
-            badge={
-              activeSection === 'generate'
-                ? viewMode === 'invoice'
-                  ? 'Viewing Customer Invoice'
-                  : 'Form Active'
-                : 'Open Invoice Form'
-            }
-            onClick={() => setActiveSection('generate')}
+        {/* Navigation Links */}
+        <nav className="px-3.5 py-4 space-y-1.5">
+          {navItems.map((item) => {
+            const Icon = item.icon
+            const isActive = activeSection === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 cursor-pointer ${
+                  isActive
+                    ? 'bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] text-white shadow-md translate-x-0.5'
+                    : 'text-sky-100/85 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            )
+          })}
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowHistory(true)
+              setMobileMenuOpen(false)
+            }}
+            className="w-full flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-sky-100/85 hover:bg-white/10 hover:text-white transition-all duration-200 cursor-pointer"
+          >
+            <span className="flex items-center gap-3">
+              <History className="w-4 h-4 flex-shrink-0" />
+              <span>Saved Invoices</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-[#0ea5e9] text-[10px] font-extrabold text-white">
+              {visibleInvoices.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold text-rose-200 hover:bg-rose-500/20 hover:text-white transition-all duration-200 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4 flex-shrink-0" />
+            <span>Logout</span>
+          </button>
+        </nav>
+      </div>
+
+      {/* Bottom Burj Khalifa "Fly Dream Earn More..." Artwork from admindashboard.jpeg */}
+      <div className="relative overflow-hidden mt-auto">
+        <img
+          src="/sidebar-skyline.png"
+          alt="Fly Dream Earn More"
+          className="w-full h-auto block object-cover transition-transform duration-700 hover:scale-105"
+        />
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="min-h-screen bg-[#f3f7fc] flex">
+      {/* Desktop Fixed Sidebar (Hidden on Print) */}
+      <aside className="no-print hidden lg:block w-64 flex-shrink-0 sticky top-0 h-screen shadow-xl z-30">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Sidebar Drawer */}
+      {mobileMenuOpen && (
+        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
           />
-
-          <SectionCard
-            active={activeSection === 'employee'}
-            icon={<Users className="w-6 h-6" />}
-            title={isAdmin ? 'Employee Dashboard' : 'My Commission Dashboard'}
-            subtitle={
-              isAdmin
-                ? 'Select employee & date-to-date filter to see invoices & earned commission'
-                : `View your invoices & earned commission (${session.name}) by date range`
-            }
-            badge={
-              isAdmin
-                ? `${dashboardOverview.activeEmployees} Staff • ${formatMoney(dashboardOverview.totalCommission)} AED`
-                : `${visibleInvoices.length} Invoices • ${formatMoney(dashboardOverview.totalCommission)} AED`
-            }
-            onClick={() => setActiveSection('employee')}
-          />
-
-          {isAdmin && (
-            <SectionCard
-              active={activeSection === 'company'}
-              icon={<BarChart3 className="w-6 h-6" />}
-              title="Company Dashboard"
-              subtitle="Monthly & yearly earnings, VAT collected & employee commission earners"
-              badge={`${savedInvoices.length} Invoices • ${formatMoney(dashboardOverview.totalRevenueExclVat)} AED`}
-              onClick={() => setActiveSection('company')}
-            />
-          )}
-        </section>
-
-        {saveNotice && (
-          <div className="no-print mb-5 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800 flex items-center justify-between">
-            <span>{saveNotice}</span>
+          <div className="relative w-64 max-w-[82vw] h-full z-10 shadow-2xl">
             <button
               type="button"
-              onClick={() => setSaveNotice('')}
-              className="text-emerald-600 hover:text-emerald-800 cursor-pointer"
+              onClick={() => setMobileMenuOpen(false)}
+              className="absolute top-3 right-3 p-1.5 rounded-lg bg-white/10 text-white z-20 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
+            {sidebarContent}
           </div>
-        )}
+        </div>
+      )}
 
-        {activeSection === 'generate' &&
-          (viewMode === 'form' ? (
-            <InvoiceForm
-              invoice={invoice}
-              errors={errors}
-              employeeNames={employeeNames}
-              lockedEmployeeName={lockedEmployeeName}
-              onChange={(updater) => {
-                setInvoice((prev) =>
-                  typeof updater === 'function' ? updater(prev) : updater
-                )
-                if (Object.keys(errors).length > 0) setErrors({})
-              }}
-              onFillSample={handleFillSample}
-              onReset={handleReset}
-              onGenerateInvoice={handleGenerateInvoice}
-            />
-          ) : (
-            <div className="space-y-5">
-              {/* Customer Invoice Toolbar (Hidden during print) */}
-              <div className="no-print bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <FileSpreadsheet className="w-5 h-5 text-[#0284c7]" />
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-sm sm:text-base font-extrabold text-[#0c1e3e]">
-                        Customer Tax Invoice Ready
-                      </h2>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${statusStyles[paymentStatus]}`}
-                      >
-                        {paymentStatus}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      Invoice #{invoice.invoiceInfo.invoiceNo} • TRN{' '}
-                      {invoice.company.trn} •{' '}
-                      <span className="font-semibold text-slate-700">
-                        {invoice.customer.name}
-                      </span>
-                    </p>
-                  </div>
-                </div>
+      {/* Right Content Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Welcome Header Bar (Hidden on Print) */}
+        <header className="no-print bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-20">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden p-2 rounded-xl border border-slate-200 bg-slate-50 text-[#07254e] cursor-pointer"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
 
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#38bdf8] to-[#0284c7] flex items-center justify-center text-white shadow-sm flex-shrink-0">
+                <User className="w-6 h-6" />
+              </div>
+
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-xl font-extrabold text-[#07254e] truncate">
+                  Welcome, {session.name}!{' '}
+                  <span className="animate-wave-hand" aria-hidden="true">
+                    👋
+                  </span>
+                </h1>
+                <p className="text-xs font-medium text-slate-500 truncate">
+                  {isAdmin
+                    ? 'Air Dream Admin Dashboard'
+                    : 'Air Dream Sales Agent Dashboard'}{' '}
+                  &bull; {apiOnline ? 'SQLite Synced' : 'Local Mode'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {activeSection === 'generate' && (
+                <div className="hidden md:flex bg-slate-100 p-1 rounded-xl border border-slate-200">
                   <button
                     type="button"
                     onClick={() => setViewMode('form')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      viewMode === 'form'
+                        ? 'bg-[#07254e] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    <Edit3 className="w-4 h-4" />
-                    Edit Form
+                    1. Invoice Form
                   </button>
                   <button
                     type="button"
-                    onClick={handleCopySummary}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition cursor-pointer"
+                    onClick={handleGenerateInvoice}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      viewMode === 'invoice'
+                        ? 'bg-[#07254e] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    {copiedSummary ? (
-                      <Check className="w-4 h-4" />
-                    ) : (
-                      <Copy className="w-4 h-4" />
-                    )}
-                    {copiedSummary ? 'Copied Summary!' : 'Copy WhatsApp Text'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadJson}
-                    title="Download Invoice JSON"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    JSON
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveDraft}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-bold transition cursor-pointer"
-                  >
-                    <Save className="w-4 h-4" />
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleNewInvoice}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
-                  >
-                    <PlusCircle className="w-4 h-4" />
-                    New
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePrint}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0c2d57] hover:bg-[#092244] text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer"
-                  >
-                    <Printer className="w-4 h-4 text-sky-300" />
-                    Print / Save PDF
+                    2. Customer Invoice
                   </button>
                 </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowHistory(true)}
+                title="Recent & Unpaid Invoices"
+                className="relative p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {unpaidCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-xs">
+                    {unpaidCount}
+                  </span>
+                )}
+              </button>
+
+              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#07254e]">
+                <Globe className="w-3.5 h-3.5 text-[#0284c7]" />
+                <span>EN / AR</span>
               </div>
-
-              {/* Rendered Bilingual Tax Invoice */}
-              <InvoicePreview invoice={invoice} />
             </div>
-          ))}
+          </div>
+        </header>
 
-        {activeSection === 'employee' && (
-          <EmployeeDashboard
-            invoices={visibleInvoices}
-            employeeNames={employeeNames}
-            initialSelectedEmployee={selectedEmployeeForDash}
-            lockedEmployeeName={lockedEmployeeName}
-            isAdmin={isAdmin}
-            employeeAccounts={employeeAccounts}
-            onAddEmployee={handleAddEmployee}
-            onDeleteEmployee={handleDeleteEmployee}
-            onViewInvoice={(inv) => handleOpenSaved(inv, 'invoice')}
-            onEditInvoice={(inv) => handleOpenSaved(inv, 'form')}
-          />
-        )}
+        {/* Main Panel Content */}
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6">
+          {saveNotice && (
+            <div className="no-print mb-5 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800 flex items-center justify-between animate-fade-up">
+              <span>{saveNotice}</span>
+              <button
+                type="button"
+                onClick={() => setSaveNotice('')}
+                className="text-emerald-600 hover:text-emerald-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
 
-        {activeSection === 'company' && isAdmin && (
-          <CompanyDashboard
-            invoices={savedInvoices}
-            onInspectEmployee={(empName) => {
-              setSelectedEmployeeForDash(empName)
-              setActiveSection('employee')
-              window.scrollTo({ top: 0, behavior: 'smooth' })
-            }}
-          />
-        )}
-      </main>
+          {activeSection === 'dashboard' && (
+            <OverviewDashboard
+              session={session}
+              isAdmin={isAdmin}
+              invoices={visibleInvoices}
+              allInvoices={savedInvoices}
+              employeeNames={employeeNames}
+              onNavigate={navigateTo}
+              onInspectEmployee={(empName) => {
+                if (isAdmin) {
+                  setSelectedEmployeeForDash(empName)
+                }
+                setActiveSection('employee')
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }}
+              onNewInvoice={handleNewInvoice}
+              onViewInvoice={(inv) => handleOpenSaved(inv, 'invoice')}
+              onOpenSavedDrawer={() => setShowHistory(true)}
+            />
+          )}
+
+          {activeSection === 'generate' &&
+            (viewMode === 'form' ? (
+              <div className="animate-fade-up">
+                <InvoiceForm
+                  invoice={invoice}
+                  errors={errors}
+                  employeeNames={employeeNames}
+                  lockedEmployeeName={lockedEmployeeName}
+                  onChange={(updater) => {
+                    setInvoice((prev) =>
+                      typeof updater === 'function' ? updater(prev) : updater
+                    )
+                    if (Object.keys(errors).length > 0) setErrors({})
+                  }}
+                  onFillSample={handleFillSample}
+                  onReset={handleReset}
+                  onGenerateInvoice={handleGenerateInvoice}
+                />
+              </div>
+            ) : (
+              <div className="space-y-5 animate-fade-up">
+                {/* Customer Invoice Toolbar (Hidden during print) */}
+                <div className="no-print bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <FileSpreadsheet className="w-5 h-5 text-[#0284c7]" />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm sm:text-base font-extrabold text-[#0c1e3e]">
+                          Customer Tax Invoice Ready
+                        </h2>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${statusStyles[paymentStatus]}`}
+                        >
+                          {paymentStatus}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Invoice #{invoice.invoiceInfo.invoiceNo} &bull; TRN{' '}
+                        {invoice.company.trn} &bull;{' '}
+                        <span className="font-semibold text-slate-700">
+                          {invoice.customer.name}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('form')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                      Edit Form
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopySummary}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition cursor-pointer"
+                    >
+                      {copiedSummary ? (
+                        <Check className="w-4 h-4" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                      {copiedSummary ? 'Copied Summary!' : 'Copy WhatsApp Text'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadJson}
+                      title="Download Invoice JSON"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveDraft}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-bold transition cursor-pointer"
+                    >
+                      <Save className="w-4 h-4" />
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleNewInvoice}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      New
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrint}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#07254e] hover:bg-[#0c356e] text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4 text-sky-300" />
+                      Print / Save PDF
+                    </button>
+                  </div>
+                </div>
+
+                {/* Rendered Bilingual Tax Invoice */}
+                <InvoicePreview invoice={invoice} />
+              </div>
+            ))}
+
+          {activeSection === 'products' && (
+            <div className="animate-fade-up">
+              <ProductsCommission
+                products={products}
+                isAdmin={isAdmin}
+                onSaveProduct={handleSaveProduct}
+                onDeleteProduct={handleDeleteProduct}
+                onCalculateProduct={handleCalculateProduct}
+                onCreateInvoiceFromProduct={handleCreateInvoiceFromProduct}
+              />
+            </div>
+          )}
+
+          {activeSection === 'calculator' && (
+            <div className="animate-fade-up">
+              <CommissionCalculator
+                products={products}
+                initialProduct={calculatorPreset}
+                onApplyToInvoice={handleApplyDealToInvoice}
+              />
+            </div>
+          )}
+
+          {activeSection === 'employee' && (
+            <div className="animate-fade-up">
+              <EmployeeDashboard
+                invoices={visibleInvoices}
+                employeeNames={employeeNames}
+                initialSelectedEmployee={selectedEmployeeForDash}
+                lockedEmployeeName={lockedEmployeeName}
+                isAdmin={isAdmin}
+                employeeAccounts={employeeAccounts}
+                onAddEmployee={handleAddEmployee}
+                onDeleteEmployee={handleDeleteEmployee}
+                onViewInvoice={(inv) => handleOpenSaved(inv, 'invoice')}
+                onEditInvoice={(inv) => handleOpenSaved(inv, 'form')}
+              />
+            </div>
+          )}
+
+          {activeSection === 'company' && isAdmin && (
+            <div className="animate-fade-up">
+              <CompanyDashboard
+                invoices={savedInvoices}
+                onInspectEmployee={(empName) => {
+                  setSelectedEmployeeForDash(empName)
+                  setActiveSection('employee')
+                  window.scrollTo({ top: 0, behavior: 'smooth' })
+                }}
+              />
+            </div>
+          )}
+        </main>
+      </div>
 
       {/* Saved Invoices Drawer */}
       {showHistory && (
         <div className="no-print fixed inset-0 z-50 flex justify-end bg-slate-900/45 backdrop-blur-xs">
           <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col">
-            <div className="bg-[#0c2d57] text-white px-5 py-4 flex items-center justify-between">
+            <div className="bg-[#07254e] text-white px-5 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold">
                 <History className="w-5 h-5 text-sky-300" />
                 <span>
@@ -826,7 +1082,7 @@ export default function App() {
                             {item.customer?.name || 'Unnamed Customer'}
                           </p>
                           <p className="text-xs text-slate-500 mt-0.5">
-                            Date: {item.invoiceInfo?.invoiceDate || '—'} • Staff:{' '}
+                            Date: {item.invoiceInfo?.invoiceDate || '—'} &bull; Staff:{' '}
                             <span className="font-semibold text-slate-700">
                               {comm.employeeName}
                             </span>
@@ -855,7 +1111,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleOpenSaved(item, 'invoice')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0c2d57] hover:bg-[#092244] text-xs font-semibold text-white cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#07254e] hover:bg-[#0c356e] text-xs font-semibold text-white cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           View Invoice
@@ -880,51 +1136,5 @@ export default function App() {
         </div>
       )}
     </div>
-  )
-}
-
-function SectionCard({ active, icon, title, subtitle, badge, onClick }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`text-left rounded-2xl border p-4 sm:p-5 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
-        active
-          ? 'bg-gradient-to-br from-[#0c2d57] to-[#0e3a70] text-white border-[#0c2d57] shadow-lg ring-2 ring-[#0ea5e9]/40'
-          : 'bg-white text-[#0c1e3e] border-slate-200 hover:border-[#0ea5e9] hover:shadow-md'
-      }`}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div
-          className={`w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 ${
-            active
-              ? 'bg-[#0ea5e9] text-white shadow-sm'
-              : 'bg-sky-50 text-[#0284c7] border border-sky-100'
-          }`}
-        >
-          {icon}
-        </div>
-        <span
-          className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
-            active
-              ? 'bg-white/15 text-sky-100'
-              : 'bg-slate-100 text-slate-600'
-          }`}
-        >
-          {badge}
-        </span>
-      </div>
-
-      <div>
-        <h2 className="text-base font-extrabold tracking-tight">{title}</h2>
-        <p
-          className={`text-xs mt-1 leading-relaxed ${
-            active ? 'text-sky-100/90' : 'text-slate-500'
-          }`}
-        >
-          {subtitle}
-        </p>
-      </div>
-    </button>
   )
 }

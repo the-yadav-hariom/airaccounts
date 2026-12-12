@@ -1,14 +1,14 @@
 import React from 'react'
 
-export function AirDreamLogo({ compact = false }) {
+export function AirDreamLogo({ compact = false, className = '' }) {
   return (
-    <div className="inline-flex items-center justify-center select-none">
+    <div className={`inline-flex items-center justify-center select-none ${className}`}>
       <img
         src="/air-dream-logo.png"
         alt="Air Dream Travel and Tourism Logo"
         className={
           compact
-            ? 'w-40 h-auto object-contain'
+            ? 'w-36 h-auto object-contain'
             : 'w-56 sm:w-64 print:w-52 h-auto object-contain'
         }
       />
