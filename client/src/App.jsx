@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   FileSpreadsheet,
   Printer,
@@ -12,6 +12,7 @@ import {
   Copy,
   Check,
   Download,
+  FileDown,
   FilePlus2,
   Users,
   BarChart3,
@@ -33,6 +34,7 @@ import EmployeeDashboard from './components/EmployeeDashboard'
 import CompanyDashboard from './components/CompanyDashboard'
 import ProductsCommission from './components/ProductsCommission'
 import CommissionCalculator from './components/CommissionCalculator'
+import { exportInvoiceElementToPdf } from './utils/pdfExport'
 import {
   loadLocalProducts,
   saveLocalProducts,
@@ -82,6 +84,11 @@ export default function App() {
   const [saveNotice, setSaveNotice] = useState('')
   const [copiedSummary, setCopiedSummary] = useState(false)
   const [apiOnline, setApiOnline] = useState(false)
+  const [pdfBusy, setPdfBusy] = useState(false)
+  const [pendingPdfInvoice, setPendingPdfInvoice] = useState(null)
+
+  const invoicePreviewRef = useRef(null)
+  const hiddenPdfRef = useRef(null)
 
   // Load saved invoices & employee directory from SQLite API or localStorage fallback
   useEffect(() => {
@@ -617,6 +624,44 @@ export default function App() {
     window.print()
   }
 
+  const handleDownloadPdf = async (targetInv = invoice) => {
+    if (pdfBusy) return
+    const safeNo = (targetInv?.invoiceInfo?.invoiceNo || 'Invoice').replace(
+      /[^a-zA-Z0-9_-]+/g,
+      '-'
+    )
+    const filename = `Tax-Invoice-${safeNo}.pdf`
+    setPdfBusy(true)
+
+    try {
+      const isVisibleSheet =
+        activeSection === 'generate' &&
+        viewMode === 'invoice' &&
+        invoicePreviewRef.current &&
+        targetInv?.id === invoice?.id
+
+      if (isVisibleSheet) {
+        await exportInvoiceElementToPdf(invoicePreviewRef.current, filename)
+        setSaveNotice(`Downloaded ${filename}`)
+        setTimeout(() => setSaveNotice(''), 3000)
+      } else {
+        setPendingPdfInvoice(targetInv)
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        )
+        await new Promise((resolve) => setTimeout(resolve, 120))
+        if (hiddenPdfRef.current) {
+          await exportInvoiceElementToPdf(hiddenPdfRef.current, filename)
+          setSaveNotice(`Downloaded ${filename}`)
+          setTimeout(() => setSaveNotice(''), 3000)
+        }
+      }
+    } finally {
+      setPendingPdfInvoice(null)
+      setPdfBusy(false)
+    }
+  }
+
   const navigateTo = (section) => {
     setActiveSection(section)
     setMobileMenuOpen(false)
@@ -892,90 +937,115 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-5 animate-fade-up">
-                {/* Customer Invoice Toolbar (Hidden during print) */}
-                <div className="no-print bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <FileSpreadsheet className="w-5 h-5 text-[#0284c7]" />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h2 className="text-sm sm:text-base font-extrabold text-[#0c1e3e]">
-                          Customer Tax Invoice Ready
-                        </h2>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${statusStyles[paymentStatus]}`}
-                        >
-                          {paymentStatus}
-                        </span>
+                {/* Customer Invoice Toolbar & Download Section (Hidden during print) */}
+                <div className="no-print bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <FileSpreadsheet className="w-5 h-5 text-[#0284c7]" />
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-sm sm:text-base font-extrabold text-[#0c1e3e]">
+                            Customer Tax Invoice Ready
+                          </h2>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${statusStyles[paymentStatus]}`}
+                          >
+                            {paymentStatus}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          Invoice #{invoice.invoiceInfo.invoiceNo} &bull; TRN{' '}
+                          {invoice.company.trn} &bull;{' '}
+                          <span className="font-semibold text-slate-700">
+                            {invoice.customer.name}
+                          </span>
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-500">
-                        Invoice #{invoice.invoiceInfo.invoiceNo} &bull; TRN{' '}
-                        {invoice.company.trn} &bull;{' '}
-                        <span className="font-semibold text-slate-700">
-                          {invoice.customer.name}
-                        </span>
-                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('form')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                        Edit Form
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveDraft}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-bold transition cursor-pointer"
+                      >
+                        <Save className="w-4 h-4" />
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleNewInvoice}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
+                      >
+                        <PlusCircle className="w-4 h-4" />
+                        New
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('form')}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                      Edit Form
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCopySummary}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition cursor-pointer"
-                    >
-                      {copiedSummary ? (
-                        <Check className="w-4 h-4" />
-                      ) : (
-                        <Copy className="w-4 h-4" />
-                      )}
-                      {copiedSummary ? 'Copied Summary!' : 'Copy WhatsApp Text'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDownloadJson}
-                      title="Download Invoice JSON"
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
-                    >
-                      <Download className="w-4 h-4" />
-                      JSON
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSaveDraft}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-bold transition cursor-pointer"
-                    >
-                      <Save className="w-4 h-4" />
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleNewInvoice}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
-                    >
-                      <PlusCircle className="w-4 h-4" />
-                      New
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handlePrint}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#07254e] hover:bg-[#0c356e] text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer"
-                    >
-                      <Printer className="w-4 h-4 text-sky-300" />
-                      Print / Save PDF
-                    </button>
+                  {/* Invoice Download & Share Bar */}
+                  <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs font-bold text-slate-600 flex items-center gap-2">
+                      <FileDown className="w-4 h-4 text-[#0284c7]" />
+                      <span>Invoice Download Section (1-Page A4 PDF &amp; Print)</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={pdfBusy}
+                        onClick={() => handleDownloadPdf(invoice)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs sm:text-sm font-extrabold shadow-sm transition cursor-pointer disabled:opacity-60"
+                      >
+                        <FileDown className="w-4 h-4" />
+                        {pdfBusy ? 'Generating PDF...' : 'Download PDF'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handlePrint}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#07254e] hover:bg-[#0c356e] text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4 text-sky-300" />
+                        Print (1 Page)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCopySummary}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition cursor-pointer"
+                      >
+                        {copiedSummary ? (
+                          <Check className="w-4 h-4" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                        {copiedSummary ? 'Copied Summary!' : 'Copy WhatsApp'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleDownloadJson}
+                        title="Download Invoice JSON"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        JSON
+                      </button>
+                    </div>
                   </div>
                 </div>
 
                 {/* Rendered Bilingual Tax Invoice */}
-                <InvoicePreview invoice={invoice} />
+                <InvoicePreview invoice={invoice} sheetRef={invoicePreviewRef} />
               </div>
             ))}
 
@@ -1015,6 +1085,7 @@ export default function App() {
                 onDeleteEmployee={handleDeleteEmployee}
                 onViewInvoice={(inv) => handleOpenSaved(inv, 'invoice')}
                 onEditInvoice={(inv) => handleOpenSaved(inv, 'form')}
+                onDownloadPdf={(inv) => handleDownloadPdf(inv)}
               />
             </div>
           )}
@@ -1110,11 +1181,20 @@ export default function App() {
                         </button>
                         <button
                           type="button"
+                          disabled={pdfBusy}
+                          onClick={() => handleDownloadPdf(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#0284c7] cursor-pointer disabled:opacity-60"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          PDF
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleOpenSaved(item, 'invoice')}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#07254e] hover:bg-[#0c356e] text-xs font-semibold text-white cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          View Invoice
+                          View
                         </button>
                         {isAdmin && (
                           <button
@@ -1133,6 +1213,16 @@ export default function App() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Offscreen Invoice Renderer for One-Click PDF Download from Drawer / Dashboard */}
+      {pendingPdfInvoice && (
+        <div
+          aria-hidden="true"
+          className="no-print fixed -left-[9999px] top-0 w-[880px] pointer-events-none opacity-0"
+        >
+          <InvoicePreview invoice={pendingPdfInvoice} sheetRef={hiddenPdfRef} />
         </div>
       )}
     </div>

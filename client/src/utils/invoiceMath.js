@@ -116,7 +116,7 @@ export function createInitialInvoice() {
     signatures: {
       authorizedName: '',
       customerName: '',
-      showDigitalStamp: false,
+      showDigitalStamp: true,
     },
   }
 }

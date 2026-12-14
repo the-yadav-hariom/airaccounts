@@ -70,72 +70,10 @@ export function DubaiSkylineFooter() {
 
 export function DigitalCompanyStamp() {
   return (
-    <svg viewBox="0 0 110 110" className="w-20 h-20 text-[#0c2d57]/85">
-      <circle
-        cx="55"
-        cy="55"
-        r="49"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.5"
-      />
-      <circle
-        cx="55"
-        cy="55"
-        r="43"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1"
-        strokeDasharray="2 2"
-      />
-      <text
-        x="55"
-        y="34"
-        textAnchor="middle"
-        fontSize="7.5"
-        fontWeight="800"
-        fill="currentColor"
-      >
-        AIR DREAM
-      </text>
-      <text
-        x="55"
-        y="46"
-        textAnchor="middle"
-        fontSize="6"
-        fontWeight="700"
-        fill="currentColor"
-      >
-        TRAVEL &amp; TOURISM
-      </text>
-      <line
-        x1="20"
-        y1="54"
-        x2="90"
-        y2="54"
-        stroke="currentColor"
-        strokeWidth="1"
-      />
-      <text
-        x="55"
-        y="66"
-        textAnchor="middle"
-        fontSize="6.5"
-        fontWeight="700"
-        fill="#0284c7"
-      >
-        L.L.C - FZ
-      </text>
-      <text
-        x="55"
-        y="79"
-        textAnchor="middle"
-        fontSize="6"
-        fontWeight="700"
-        fill="currentColor"
-      >
-        DUBAI, U.A.E.
-      </text>
-    </svg>
+    <img
+      src="/air-dream-stamp.png"
+      alt="Air Dream Travel Tourism L.L.C-FZ Office Stamp"
+      className="w-24 h-24 print:w-20 print:h-20 object-contain select-none"
+    />
   )
 }

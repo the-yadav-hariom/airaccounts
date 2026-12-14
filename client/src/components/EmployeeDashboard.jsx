@@ -11,6 +11,7 @@ import {
   RotateCcw,
   UserPlus,
   Trash2,
+  FileDown,
 } from 'lucide-react'
 import {
   computeEmployeeCommission,
@@ -35,6 +36,7 @@ export default function EmployeeDashboard({
   onDeleteEmployee,
   onViewInvoice,
   onEditInvoice,
+  onDownloadPdf,
 }) {
   const [selectedEmployee, setSelectedEmployee] = useState(
     lockedEmployeeName || initialSelectedEmployee || 'ALL'
@@ -575,6 +577,17 @@ export default function EmployeeDashboard({
                             <Edit3 className="w-3.5 h-3.5" />
                             Edit
                           </button>
+                          {onDownloadPdf && (
+                            <button
+                              type="button"
+                              onClick={() => onDownloadPdf(invoice)}
+                              title="Download Invoice PDF"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#0284c7] cursor-pointer"
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                              PDF
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onViewInvoice(invoice)}

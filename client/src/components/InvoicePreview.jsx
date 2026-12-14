@@ -12,7 +12,7 @@ import {
   formatMoney,
 } from '../utils/invoiceMath'
 
-export default function InvoicePreview({ invoice }) {
+export default function InvoicePreview({ invoice, sheetRef = null }) {
   const summary = computeInvoiceSummary(invoice)
   const currency = invoice.invoiceInfo?.currency || 'AED'
 
@@ -44,6 +44,7 @@ export default function InvoicePreview({ invoice }) {
 
   return (
     <div
+      ref={sheetRef}
       style={{ '--print-zoom': printZoom }}
       className="print-only-container relative mx-auto w-full max-w-[880px] bg-white shadow-xl border border-slate-200 overflow-hidden text-[#0c1e3e]"
     >
