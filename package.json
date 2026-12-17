@@ -1,0 +1,11 @@
+{
+  "name": "air-dream-accounts",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node start.mjs",
+    "start": "node start.mjs",
+    "build": "npm --prefix client run build"
+  }
+}

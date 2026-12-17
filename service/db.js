@@ -214,6 +214,23 @@ export function getDb() {
       sort_order INTEGER NOT NULL DEFAULT 100,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS payment_receipts (
+      id TEXT PRIMARY KEY,
+      customer_name TEXT NOT NULL,
+      transaction_id TEXT NOT NULL,
+      invoice_no TEXT NOT NULL DEFAULT '',
+      amount REAL NOT NULL DEFAULT 0,
+      payment_date TEXT NOT NULL DEFAULT '',
+      uploaded_by TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL,
+      file_type TEXT NOT NULL DEFAULT '',
+      file_data_url TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_receipts_customer ON payment_receipts(customer_name);
+    CREATE INDEX IF NOT EXISTS idx_receipts_tns ON payment_receipts(transaction_id);
   `)
 
   dbInstance = db
@@ -627,6 +644,97 @@ export function deleteProduct(id) {
   return { deleted: info.changes > 0, id }
 }
 
+export function listReceipts() {
+  const db = getDb()
+  return db
+    .prepare(
+      `
+      SELECT
+        id,
+        customer_name AS customerName,
+        transaction_id AS transactionId,
+        invoice_no AS invoiceNo,
+        amount,
+        payment_date AS paymentDate,
+        uploaded_by AS uploadedBy,
+        file_name AS fileName,
+        file_type AS fileType,
+        file_data_url AS fileDataUrl,
+        created_at AS createdAt
+      FROM payment_receipts
+      ORDER BY created_at DESC
+      `
+    )
+    .all()
+}
+
+export function createReceipt(payload) {
+  const db = getDb()
+  const customerName = String(payload?.customerName || '').trim()
+  const transactionId = String(payload?.transactionId || '').trim()
+  const fileName = String(payload?.fileName || '').trim()
+  const fileDataUrl = String(payload?.fileDataUrl || '')
+
+  if (!customerName || !transactionId || !fileName || !fileDataUrl) {
+    return {
+      error: 'Customer Name, Transaction ID, and Receipt file are required',
+      status: 400,
+    }
+  }
+
+  const id = payload.id || `rcpt-${Date.now()}`
+  const invoiceNo = String(payload.invoiceNo || '').trim()
+  const amount = Math.max(0, toNumber(payload.amount))
+  const paymentDate = String(payload.paymentDate || new Date().toISOString().slice(0, 10))
+  const uploadedBy = String(payload.uploadedBy || '').trim()
+  const fileType = String(payload.fileType || '').trim()
+  const createdAt = new Date().toISOString()
+
+  db.prepare(
+    `
+    INSERT INTO payment_receipts (
+      id, customer_name, transaction_id, invoice_no, amount, payment_date,
+      uploaded_by, file_name, file_type, file_data_url, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+  ).run(
+    id,
+    customerName,
+    transactionId,
+    invoiceNo,
+    amount,
+    paymentDate,
+    uploadedBy,
+    fileName,
+    fileType,
+    fileDataUrl,
+    createdAt
+  )
+
+  return {
+    status: 201,
+    receipt: {
+      id,
+      customerName,
+      transactionId,
+      invoiceNo,
+      amount,
+      paymentDate,
+      uploadedBy,
+      fileName,
+      fileType,
+      fileDataUrl,
+      createdAt,
+    },
+  }
+}
+
+export function deleteReceipt(id) {
+  const db = getDb()
+  const info = db.prepare('DELETE FROM payment_receipts WHERE id = ?').run(id)
+  return { deleted: info.changes > 0, id }
+}
+
 export function getDatabaseStats() {
   const db = getDb()
   const invoiceCount = db.prepare('SELECT COUNT(*) AS cnt FROM invoices').get().cnt
@@ -635,6 +743,7 @@ export function getDatabaseStats() {
     .get().cnt
   const itemCount = db.prepare('SELECT COUNT(*) AS cnt FROM invoice_items').get().cnt
   const productCount = db.prepare('SELECT COUNT(*) AS cnt FROM products').get().cnt
+  const receiptCount = db.prepare('SELECT COUNT(*) AS cnt FROM payment_receipts').get().cnt
 
   return {
     engine: 'sqlite',
@@ -643,5 +752,6 @@ export function getDatabaseStats() {
     employeeCount,
     itemCount,
     productCount,
+    receiptCount,
   }
 }

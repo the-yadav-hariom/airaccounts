@@ -19,11 +19,11 @@ import {
   LogOut,
   Home,
   Bell,
-  Globe,
   Menu,
   User,
   Tag,
   Calculator,
+  Receipt,
 } from 'lucide-react'
 import { AirDreamLogo } from './components/BrandArtwork'
 import LoginPage from './components/LoginPage'
@@ -34,6 +34,7 @@ import EmployeeDashboard from './components/EmployeeDashboard'
 import CompanyDashboard from './components/CompanyDashboard'
 import ProductsCommission from './components/ProductsCommission'
 import CommissionCalculator from './components/CommissionCalculator'
+import PaymentReceiptsSection from './components/PaymentReceiptsSection'
 import { exportInvoiceElementToPdf } from './utils/pdfExport'
 import {
   loadLocalProducts,
@@ -59,6 +60,25 @@ import {
 } from './utils/invoiceMath'
 
 const STORAGE_KEY = 'air_dream_saved_invoices_v1'
+const RECEIPTS_STORAGE_KEY = 'air_dream_receipts_v1'
+
+function loadLocalReceipts() {
+  try {
+    const raw = localStorage.getItem(RECEIPTS_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function saveLocalReceipts(list) {
+  try {
+    localStorage.setItem(RECEIPTS_STORAGE_KEY, JSON.stringify(list))
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function makeBlankForSession(session) {
   const base = createInitialInvoice()
@@ -79,11 +99,13 @@ export default function App() {
   const [viewMode, setViewMode] = useState('form') // 'form' | 'invoice'
   const [selectedEmployeeForDash, setSelectedEmployeeForDash] = useState('ALL')
   const [savedInvoices, setSavedInvoices] = useState([])
+  const [receipts, setReceipts] = useState(loadLocalReceipts)
   const [showHistory, setShowHistory] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [saveNotice, setSaveNotice] = useState('')
   const [copiedSummary, setCopiedSummary] = useState(false)
   const [apiOnline, setApiOnline] = useState(false)
+  const [dbEngine, setDbEngine] = useState('local') // 'supabase' | 'sqlite' | 'local'
   const [pdfBusy, setPdfBusy] = useState(false)
   const [pendingPdfInvoice, setPendingPdfInvoice] = useState(null)
 
@@ -95,11 +117,20 @@ export default function App() {
     let active = true
     async function loadInitialData() {
       try {
-        const [invRes, empRes, prodRes] = await Promise.all([
+        const [invRes, empRes, prodRes, rcptRes, healthRes] = await Promise.all([
           fetch('/api/invoices'),
           fetch('/api/employees'),
           fetch('/api/products'),
+          fetch('/api/receipts'),
+          fetch('/api/health').catch(() => null),
         ])
+
+        if (healthRes && healthRes.ok) {
+          const healthData = await healthRes.json().catch(() => null)
+          if (active && healthData?.database?.engine) {
+            setDbEngine(healthData.database.engine)
+          }
+        }
 
         if (invRes.ok) {
           const data = await invRes.json()
@@ -154,6 +185,13 @@ export default function App() {
           if (active && Array.isArray(prodData) && prodData.length > 0) {
             setProducts(prodData)
             saveLocalProducts(prodData)
+          }
+        }
+        if (rcptRes.ok) {
+          const rcptData = await rcptRes.json()
+          if (active && Array.isArray(rcptData)) {
+            setReceipts(rcptData)
+            saveLocalReceipts(rcptData)
           }
         }
         if (invRes.ok) return
@@ -380,6 +418,52 @@ export default function App() {
     setProducts((prev) => {
       const next = prev.filter((p) => p.id !== id)
       saveLocalProducts(next)
+      return next
+    })
+  }
+
+  const handleSaveReceipt = async (receiptPayload) => {
+    let saved = {
+      ...receiptPayload,
+      id: receiptPayload.id || `rcpt-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    }
+
+    try {
+      const res = await fetch('/api/receipts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(saved),
+      })
+      if (res.ok) {
+        saved = await res.json()
+      } else if (res.status === 400) {
+        const err = await res.json().catch(() => ({}))
+        return { ok: false, error: err.error || 'Could not upload receipt' }
+      }
+    } catch {
+      // Offline fallback uses local state
+    }
+
+    setReceipts((prev) => {
+      const next = [saved, ...prev.filter((r) => r.id !== saved.id)]
+      saveLocalReceipts(next)
+      return next
+    })
+    return { ok: true, receipt: saved }
+  }
+
+  const handleDeleteReceipt = async (id) => {
+    try {
+      await fetch(`/api/receipts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      })
+    } catch {
+      // Offline fallback
+    }
+    setReceipts((prev) => {
+      const next = prev.filter((r) => r.id !== id)
+      saveLocalReceipts(next)
       return next
     })
   }
@@ -689,6 +773,12 @@ export default function App() {
     { id: 'products', label: 'Products & Commission', icon: Tag },
     { id: 'calculator', label: 'Commission Calculator', icon: Calculator },
     {
+      id: 'receipts',
+      label: 'Payment Receipts',
+      icon: Receipt,
+      badge: receipts.length > 0 ? receipts.length : null,
+    },
+    {
       id: 'employee',
       label: isAdmin ? 'Employee Dashboard' : 'My Commissions',
       icon: Users,
@@ -718,14 +808,27 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => navigateTo(item.id)}
-                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl text-sm font-bold transition-all duration-200 cursor-pointer ${
                   isActive
                     ? 'bg-gradient-to-r from-[#0ea5e9] to-[#0284c7] text-white shadow-md translate-x-0.5'
                     : 'text-sky-100/85 hover:bg-white/10 hover:text-white'
                 }`}
               >
-                <Icon className="w-4 h-4 flex-shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-4 h-4 flex-shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge ? (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      isActive
+                        ? 'bg-white/25 text-white'
+                        : 'bg-[#0ea5e9] text-white'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                ) : null}
               </button>
             )
           })}
@@ -745,15 +848,6 @@ export default function App() {
             <span className="px-2 py-0.5 rounded-full bg-[#0ea5e9] text-[10px] font-extrabold text-white">
               {visibleInvoices.length}
             </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold text-rose-200 hover:bg-rose-500/20 hover:text-white transition-all duration-200 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4 flex-shrink-0" />
-            <span>Logout</span>
           </button>
         </nav>
       </div>
@@ -825,7 +919,12 @@ export default function App() {
                   {isAdmin
                     ? 'Air Dream Admin Dashboard'
                     : 'Air Dream Sales Agent Dashboard'}{' '}
-                  &bull; {apiOnline ? 'SQLite Synced' : 'Local Mode'}
+                  &bull;{' '}
+                  {!apiOnline
+                    ? 'Local Mode'
+                    : dbEngine === 'supabase'
+                      ? 'Supabase Connected'
+                      : 'SQLite Synced'}
                 </p>
               </div>
             </div>
@@ -872,10 +971,15 @@ export default function App() {
                 )}
               </button>
 
-              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#07254e]">
-                <Globe className="w-3.5 h-3.5 text-[#0284c7]" />
-                <span>EN / AR</span>
-              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Logout"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-500 text-rose-700 hover:text-white px-3.5 py-2 text-xs font-extrabold transition cursor-pointer shadow-2xs"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Logout</span>
+              </button>
             </div>
           </div>
         </header>
@@ -902,6 +1006,7 @@ export default function App() {
               invoices={visibleInvoices}
               allInvoices={savedInvoices}
               employeeNames={employeeNames}
+              receiptsCount={receipts.length}
               onNavigate={navigateTo}
               onInspectEmployee={(empName) => {
                 if (isAdmin) {
@@ -1068,6 +1173,19 @@ export default function App() {
                 products={products}
                 initialProduct={calculatorPreset}
                 onApplyToInvoice={handleApplyDealToInvoice}
+              />
+            </div>
+          )}
+
+          {activeSection === 'receipts' && (
+            <div className="animate-fade-up">
+              <PaymentReceiptsSection
+                receipts={receipts}
+                invoices={visibleInvoices}
+                session={session}
+                isAdmin={isAdmin}
+                onSaveReceipt={handleSaveReceipt}
+                onDeleteReceipt={handleDeleteReceipt}
               />
             </div>
           )}

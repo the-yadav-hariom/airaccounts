@@ -1,23 +1,27 @@
 import http from 'node:http'
-import {
-  authenticateUser,
-  createEmployee,
-  deleteEmployee,
-  deleteInvoice,
-  deleteProduct,
-  getDatabaseStats,
-  getDb,
-  listEmployees,
-  listInvoices,
-  listProducts,
-  upsertInvoice,
-  upsertProduct,
-} from './db.js'
+import { loadEnvFile } from './env.js'
+import * as sqliteDb from './db.js'
+import * as supabaseDb from './db-supabase.js'
+
+// Load service/.env before reading environment variables
+loadEnvFile()
 
 const PORT = Number(process.env.PORT) || 5000
+const supabaseConfig = supabaseDb.getSupabaseConfig()
+const useSupabase = supabaseConfig.enabled
+const store = useSupabase ? supabaseDb : sqliteDb
 
-// Initialize SQLite database & run automatic legacy migrations on boot
-getDb()
+if (useSupabase) {
+  console.log(`Database engine: Supabase (${supabaseConfig.url})`)
+  supabaseDb.initSupabase().catch((err) => {
+    console.error('Supabase initial seed check failed:', err.message)
+  })
+} else {
+  sqliteDb.getDb()
+  console.log(
+    'Database engine: Local SQLite (paste SUPABASE_SERVICE_ROLE_KEY in service/.env to activate Supabase)'
+  )
+}
 
 function sendJson(res, statusCode, data) {
   res.writeHead(statusCode, {
@@ -34,7 +38,7 @@ function readJsonBody(req) {
     let body = ''
     req.on('data', (chunk) => {
       body += chunk
-      if (body.length > 1024 * 1024) {
+      if (body.length > 8 * 1024 * 1024) {
         reject(new Error('Payload too large'))
       }
     })
@@ -106,7 +110,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && pathname === '/api/health') {
-      const stats = getDatabaseStats()
+      const stats = await store.getDatabaseStats()
       sendJson(res, 200, {
         status: 'ok',
         service: 'air-dream-invoice-service',
@@ -117,7 +121,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && pathname === '/api/auth/login') {
       const payload = await readJsonBody(req)
-      const session = authenticateUser({
+      const session = await store.authenticateUser({
         role: payload?.role,
         identifier: payload?.identifier,
         password: payload?.password,
@@ -133,13 +137,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/employees') {
-      sendJson(res, 200, listEmployees())
+      sendJson(res, 200, await store.listEmployees())
       return
     }
 
     if (req.method === 'POST' && pathname === '/api/employees') {
       const payload = await readJsonBody(req)
-      const result = createEmployee({
+      const result = await store.createEmployee({
         name: payload?.name,
         username: payload?.username,
         password: payload?.password,
@@ -156,18 +160,18 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/employees/')) {
       const id = decodeURIComponent(pathname.slice('/api/employees/'.length))
-      sendJson(res, 200, deleteEmployee(id))
+      sendJson(res, 200, await store.deleteEmployee(id))
       return
     }
 
     if (req.method === 'GET' && pathname === '/api/products') {
-      sendJson(res, 200, listProducts())
+      sendJson(res, 200, await store.listProducts())
       return
     }
 
     if (req.method === 'POST' && pathname === '/api/products') {
       const payload = await readJsonBody(req)
-      const result = upsertProduct(payload)
+      const result = await store.upsertProduct(payload)
       if (result.error) {
         sendJson(res, result.status, { error: result.error })
         return
@@ -178,7 +182,29 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/products/')) {
       const id = decodeURIComponent(pathname.slice('/api/products/'.length))
-      sendJson(res, 200, deleteProduct(id))
+      sendJson(res, 200, await store.deleteProduct(id))
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/receipts') {
+      sendJson(res, 200, await store.listReceipts())
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/receipts') {
+      const payload = await readJsonBody(req)
+      const result = await store.createReceipt(payload)
+      if (result.error) {
+        sendJson(res, result.status, { error: result.error })
+        return
+      }
+      sendJson(res, 201, result.receipt)
+      return
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/receipts/')) {
+      const id = decodeURIComponent(pathname.slice('/api/receipts/'.length))
+      sendJson(res, 200, await store.deleteReceipt(id))
       return
     }
 
@@ -195,7 +221,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/invoices') {
-      const invoices = listInvoices({
+      const invoices = await store.listInvoices({
         employee: url.searchParams.get('employee') || undefined,
         fromDate: url.searchParams.get('from') || undefined,
         toDate: url.searchParams.get('to') || undefined,
@@ -211,14 +237,14 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const record = upsertInvoice(payload)
+      const record = await store.upsertInvoice(payload)
       sendJson(res, 201, record)
       return
     }
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/invoices/')) {
       const id = decodeURIComponent(pathname.slice('/api/invoices/'.length))
-      sendJson(res, 200, deleteInvoice(id))
+      sendJson(res, 200, await store.deleteInvoice(id))
       return
     }
 

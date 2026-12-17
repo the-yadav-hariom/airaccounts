@@ -20,6 +20,7 @@ import {
   Tag,
   Calculator,
   Trophy,
+  Receipt,
 } from 'lucide-react'
 import {
   computeCompanyMonthlyStats,
@@ -37,6 +38,7 @@ export default function OverviewDashboard({
   invoices,
   allInvoices = null,
   employeeNames = [],
+  receiptsCount = 0,
   onNavigate,
   onInspectEmployee,
   onNewInvoice,
@@ -510,9 +512,9 @@ export default function OverviewDashboard({
           onClick={onNewInvoice}
         />
         <QuickActionCard
-          icon={<Search className="w-6 h-6 text-[#0284c7]" />}
-          label="Check Invoice Status"
-          onClick={onOpenSavedDrawer}
+          icon={<Receipt className="w-6 h-6 text-[#0284c7]" />}
+          label={`Payment Receipts (${receiptsCount})`}
+          onClick={() => onNavigate('receipts')}
         />
         <QuickActionCard
           icon={<Tag className="w-6 h-6 text-[#0284c7]" />}
