@@ -15,10 +15,13 @@ import {
   Languages,
   Shuffle,
   UserCheck,
+  Pencil,
+  X,
 } from 'lucide-react'
 import {
   computeEmployeeCommission,
   computeInvoiceSummary,
+  findInvoiceByNumber,
   formatMoney,
   generateInvoiceNumber,
   generateRandomTRN,
@@ -32,6 +35,11 @@ export default function InvoiceForm({
   invoice,
   errors,
   employeeNames = [],
+  suppliers = ['A', 'V', 'D'],
+  savedInvoices = [],
+  isAdmin = false,
+  onUpdateSuppliers,
+  onLoadInvoice,
   lockedEmployeeName = '',
   onChange,
   onFillSample,
@@ -44,6 +52,8 @@ export default function InvoiceForm({
   const errorList = Object.values(errors || {})
 
   const [translatingRows, setTranslatingRows] = useState({})
+  const [editingSuppliers, setEditingSuppliers] = useState(false)
+  const [newSupplierInput, setNewSupplierInput] = useState('')
   const translateTimersRef = useRef({})
 
   useEffect(() => {
@@ -78,11 +88,38 @@ export default function InvoiceForm({
       ...prev,
       employee: {
         name: prev.employee?.name || '',
+        supplierName: prev.employee?.supplierName || '',
         commissionType: prev.employee?.commissionType || 'percent_excl_vat',
         commissionValue: prev.employee?.commissionValue ?? '5',
         [field]: value,
       },
     }))
+  }
+
+  const handleAddSupplierOption = () => {
+    const clean = newSupplierInput.trim()
+    if (!clean || !onUpdateSuppliers) return
+    if (!suppliers.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+      onUpdateSuppliers([...suppliers, clean])
+    }
+    updateEmployee('supplierName', clean)
+    setNewSupplierInput('')
+  }
+
+  const handleRenameSupplier = (idx, nextName) => {
+    if (!onUpdateSuppliers) return
+    const updated = suppliers.map((s, i) => (i === idx ? nextName : s))
+    onUpdateSuppliers(updated)
+  }
+
+  const handleRemoveSupplier = (idx) => {
+    if (!onUpdateSuppliers || suppliers.length <= 1) return
+    const removed = suppliers[idx]
+    const next = suppliers.filter((_, i) => i !== idx)
+    onUpdateSuppliers(next)
+    if (invoice.employee?.supplierName === removed) {
+      updateEmployee('supplierName', '')
+    }
   }
 
   const updatePayment = (field, value) => {
@@ -335,7 +372,7 @@ export default function InvoiceForm({
             <Building2 className="w-4 h-4 text-sky-300" />
             <span>Company &amp; TRN Details</span>
           </div>
-          <span className="text-xs text-sky-200">Air Dream Travel &amp; Tourism L.L.C-FZ</span>
+          <span className="text-xs text-sky-200">Air Dream Travel &amp; Tourism L.L.C</span>
         </div>
         <div className="p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
           <FieldInput
@@ -490,15 +527,20 @@ export default function InvoiceForm({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Invoice No. / رقم الفاتورة *
+                  Invoice No. (4 Digits) / رقم الفاتورة *
                 </label>
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="ADT-2612-001"
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="1234"
                     value={invoice.invoiceInfo.invoiceNo}
-                    onChange={(e) => updateInvoiceInfo('invoiceNo', e.target.value)}
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-semibold outline-none transition ${
+                    onChange={(e) => {
+                      const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 4)
+                      updateInvoiceInfo('invoiceNo', digitsOnly)
+                    }}
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-extrabold tracking-widest outline-none transition ${
                       errors.invoiceNo
                         ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
                         : 'border-slate-300 focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100'
@@ -506,7 +548,7 @@ export default function InvoiceForm({
                   />
                   <button
                     type="button"
-                    title="Generate new Invoice No."
+                    title="Generate 4-digit Invoice No."
                     onClick={() =>
                       updateInvoiceInfo('invoiceNo', generateInvoiceNumber())
                     }
@@ -515,6 +557,24 @@ export default function InvoiceForm({
                     <RefreshCw className="w-4 h-4" />
                   </button>
                 </div>
+                {(() => {
+                  const found = findInvoiceByNumber(
+                    savedInvoices,
+                    invoice.invoiceInfo.invoiceNo
+                  )
+                  if (found && found.id !== invoice.id && onLoadInvoice) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onLoadInvoice(found)}
+                        className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        Load #{found.invoiceInfo?.invoiceNo} ({found.customer?.name || 'Saved'})
+                      </button>
+                    )
+                  }
+                  return null
+                })()}
                 {errors.invoiceNo && (
                   <p className="mt-1 text-xs font-medium text-rose-600">
                     {errors.invoiceNo}
@@ -579,105 +639,244 @@ export default function InvoiceForm({
             Internal Only (Hidden on Customer Invoice)
           </span>
         </div>
-        <div className="p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-          <div className="md:col-span-5">
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Employee Name *
-            </label>
-            <input
-              type="text"
-              list="air-dream-employees"
-              placeholder="Select or type employee name"
-              readOnly={Boolean(lockedEmployeeName)}
-              value={lockedEmployeeName || invoice.employee?.name || ''}
-              onChange={(e) => {
-                if (!lockedEmployeeName) updateEmployee('name', e.target.value)
-              }}
-              className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-medium outline-none transition ${
-                lockedEmployeeName
-                  ? 'bg-slate-100 text-slate-700 border-slate-200 cursor-not-allowed'
-                  : errors.employeeName
-                    ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
-                    : 'border-slate-300 focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100'
-              }`}
-            />
-            {!lockedEmployeeName && (
-              <datalist id="air-dream-employees">
-                {employeeNames.map((empName) => (
-                  <option key={empName} value={empName} />
-                ))}
-              </datalist>
-            )}
-            {errors.employeeName && !lockedEmployeeName && (
-              <p className="mt-1 text-xs font-medium text-rose-600">
-                {errors.employeeName}
-              </p>
-            )}
-            {!lockedEmployeeName && employeeNames.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {employeeNames.slice(0, 6).map((empName) => {
-                  const selected =
-                    (invoice.employee?.name || '').trim().toLowerCase() ===
-                    empName.toLowerCase()
-                  return (
-                    <button
-                      key={empName}
-                      type="button"
-                      onClick={() => updateEmployee('name', empName)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
-                        selected
-                          ? 'bg-[#0c2d57] text-white border-[#0c2d57]'
-                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-200'
-                      }`}
-                    >
-                      {empName}
-                    </button>
-                  )
-                })}
+        <div className="p-5 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+            <div className="md:col-span-4">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Employee Name *
+              </label>
+              <input
+                type="text"
+                list="air-dream-employees"
+                placeholder="Select or type employee name"
+                readOnly={Boolean(lockedEmployeeName)}
+                value={lockedEmployeeName || invoice.employee?.name || ''}
+                onChange={(e) => {
+                  if (!lockedEmployeeName) updateEmployee('name', e.target.value)
+                }}
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-medium outline-none transition ${
+                  lockedEmployeeName
+                    ? 'bg-slate-100 text-slate-700 border-slate-200 cursor-not-allowed'
+                    : errors.employeeName
+                      ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-2 focus:ring-rose-200'
+                      : 'border-slate-300 focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100'
+                }`}
+              />
+              {!lockedEmployeeName && (
+                <datalist id="air-dream-employees">
+                  {employeeNames.map((empName) => (
+                    <option key={empName} value={empName} />
+                  ))}
+                </datalist>
+              )}
+              {errors.employeeName && !lockedEmployeeName && (
+                <p className="mt-1 text-xs font-medium text-rose-600">
+                  {errors.employeeName}
+                </p>
+              )}
+              {!lockedEmployeeName && employeeNames.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {employeeNames.slice(0, 6).map((empName) => {
+                    const selected =
+                      (invoice.employee?.name || '').trim().toLowerCase() ===
+                      empName.toLowerCase()
+                    return (
+                      <button
+                        key={empName}
+                        type="button"
+                        onClick={() => updateEmployee('name', empName)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                          selected
+                            ? 'bg-[#0c2d57] text-white border-[#0c2d57]'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-200'
+                        }`}
+                      >
+                        {empName}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Supplier Name (Admin Editable) */}
+            <div className="md:col-span-3">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  Supplier Name
+                </label>
+                {isAdmin && onUpdateSuppliers && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingSuppliers((s) => !s)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0284c7] hover:underline cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    {editingSuppliers ? 'Done' : 'Edit List'}
+                  </button>
+                )}
               </div>
-            )}
-          </div>
 
-          <div className="md:col-span-3">
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Commission Type
-            </label>
-            <select
-              value={invoice.employee?.commissionType || 'percent_excl_vat'}
-              onChange={(e) => updateEmployee('commissionType', e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100"
-            >
-              <option value="percent_excl_vat">% of Sales (Excl. VAT)</option>
-              <option value="percent_grand">% of Grand Total</option>
-              <option value="fixed">Fixed Amount ({currency})</option>
-            </select>
-          </div>
+              {isAdmin ? (
+                <input
+                  type="text"
+                  list="air-dream-suppliers"
+                  placeholder="Select or type (e.g. A, V, D)"
+                  value={invoice.employee?.supplierName || ''}
+                  onChange={(e) => updateEmployee('supplierName', e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100"
+                />
+              ) : (
+                <select
+                  value={invoice.employee?.supplierName || ''}
+                  onChange={(e) => updateEmployee('supplierName', e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100"
+                >
+                  <option value="">Select Supplier (A, V, D...)</option>
+                  {suppliers
+                    .filter((s) => s.trim())
+                    .map((sup) => (
+                      <option key={sup} value={sup}>
+                        {sup}
+                      </option>
+                    ))}
+                </select>
+              )}
+              <datalist id="air-dream-suppliers">
+                {suppliers
+                  .filter((s) => s.trim())
+                  .map((sup) => (
+                    <option key={sup} value={sup} />
+                  ))}
+              </datalist>
 
-          <div className="md:col-span-2">
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              {invoice.employee?.commissionType === 'fixed'
-                ? `Amount (${currency})`
-                : 'Commission (%)'}
-            </label>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              placeholder="5"
-              value={invoice.employee?.commissionValue ?? '5'}
-              onChange={(e) => updateEmployee('commissionValue', e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100"
-            />
-          </div>
+              {/* Quick-pick Supplier Chips (A, V, D...) */}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {suppliers
+                  .filter((s) => s.trim())
+                  .map((sup) => {
+                    const active =
+                      (invoice.employee?.supplierName || '').trim().toLowerCase() ===
+                      sup.trim().toLowerCase()
+                    return (
+                      <button
+                        key={sup}
+                        type="button"
+                        onClick={() => updateEmployee('supplierName', sup)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#0284c7] text-white border-[#0284c7]'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-200'
+                        }`}
+                      >
+                        {sup}
+                      </button>
+                    )
+                  })}
+              </div>
+            </div>
 
-          <div className="md:col-span-2">
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Earned Commission
-            </label>
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-sm font-extrabold text-emerald-800 tabular-nums">
-              {formatMoney(commission.commissionAmount)} {currency}
+            <div className="md:col-span-2">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Commission Type
+              </label>
+              <select
+                value={invoice.employee?.commissionType || 'percent_excl_vat'}
+                onChange={(e) => updateEmployee('commissionType', e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100"
+              >
+                <option value="percent_excl_vat">% of Sales (Excl. VAT)</option>
+                <option value="percent_grand">% of Grand Total</option>
+                <option value="fixed">Fixed Amount ({currency})</option>
+              </select>
+            </div>
+
+            <div className="md:col-span-1">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {invoice.employee?.commissionType === 'fixed' ? currency : 'Rate %'}
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                placeholder="5"
+                value={invoice.employee?.commissionValue ?? '5'}
+                onChange={(e) => updateEmployee('commissionValue', e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold outline-none focus:border-[#0284c7] focus:ring-2 focus:ring-sky-100"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Earned Commission
+              </label>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-sm font-extrabold text-emerald-800 tabular-nums">
+                {formatMoney(commission.commissionAmount)} {currency}
+              </div>
             </div>
           </div>
+
+          {/* Admin Supplier List Editor */}
+          {isAdmin && editingSuppliers && onUpdateSuppliers && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-extrabold text-[#0c1e3e] uppercase tracking-wider">
+                  Admin: Edit Supplier Options (e.g. A, V, D)
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setEditingSuppliers(false)}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {suppliers.map((sup, idx) => (
+                  <div
+                    key={idx}
+                    className="inline-flex items-center gap-1 rounded-xl bg-white border border-slate-200 p-1 pl-2"
+                  >
+                    <input
+                      type="text"
+                      value={sup}
+                      onChange={(e) => handleRenameSupplier(idx, e.target.value)}
+                      className="w-24 text-xs font-bold text-[#0c1e3e] outline-none"
+                    />
+                    {suppliers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSupplier(idx)}
+                        className="p-1 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="Remove supplier"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 max-w-sm">
+                <input
+                  type="text"
+                  placeholder="Add new supplier (e.g. Emirates, E)"
+                  value={newSupplierInput}
+                  onChange={(e) => setNewSupplierInput(e.target.value)}
+                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#0284c7]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddSupplierOption}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 

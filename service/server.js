@@ -110,12 +110,24 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && pathname === '/api/health') {
-      const stats = await store.getDatabaseStats()
-      sendJson(res, 200, {
-        status: 'ok',
-        service: 'air-dream-invoice-service',
-        database: stats,
-      })
+      try {
+        const stats = await store.getDatabaseStats()
+        sendJson(res, 200, {
+          status: 'ok',
+          service: 'air-dream-invoice-service',
+          database: { ready: true, ...stats },
+        })
+      } catch (dbErr) {
+        sendJson(res, 200, {
+          status: 'degraded',
+          service: 'air-dream-invoice-service',
+          database: {
+            engine: useSupabase ? 'supabase' : 'sqlite',
+            ready: false,
+            error: dbErr.message,
+          },
+        })
+      }
       return
     }
 

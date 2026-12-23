@@ -142,14 +142,19 @@ async function sbFetch(pathAndQuery, options = {}) {
     throw new Error('Supabase URL or API key is not configured')
   }
 
+  // Only send Authorization: Bearer for legacy JWT keys (eyJ...).
+  // Modern Supabase sb_publishable_... / sb_secret_... keys use the apikey header only.
+  const isLegacyJwt = key.startsWith('eyJ')
+  const headers = {
+    apikey: key,
+    ...(isLegacyJwt ? { Authorization: `Bearer ${key}` } : {}),
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  }
+
   const res = await fetch(`${url}/rest/v1/${pathAndQuery}`, {
     ...options,
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
+    headers,
   })
 
   if (!res.ok) {
@@ -574,6 +579,7 @@ export async function deleteReceipt(id) {
 }
 
 export async function getDatabaseStats() {
+  await initSupabase()
   const { url } = getSupabaseConfig()
   const [invoices, employees, products, receipts] = await Promise.all([
     sbFetch('invoices?select=id'),
@@ -584,6 +590,7 @@ export async function getDatabaseStats() {
 
   return {
     engine: 'supabase',
+    ready: true,
     projectUrl: url,
     invoiceCount: (invoices || []).length,
     employeeCount: (employees || []).length,

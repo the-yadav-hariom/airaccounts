@@ -54,6 +54,7 @@ import {
   computeInvoiceSummary,
   createInitialInvoice,
   createSampleInvoice,
+  DEFAULT_SUPPLIERS,
   formatMoney,
   getPaymentStatus,
   validateInvoice,
@@ -61,6 +62,25 @@ import {
 
 const STORAGE_KEY = 'air_dream_saved_invoices_v1'
 const RECEIPTS_STORAGE_KEY = 'air_dream_receipts_v1'
+const SUPPLIERS_STORAGE_KEY = 'air_dream_suppliers_v1'
+
+function loadLocalSuppliers() {
+  try {
+    const raw = localStorage.getItem(SUPPLIERS_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : null
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SUPPLIERS
+  } catch {
+    return DEFAULT_SUPPLIERS
+  }
+}
+
+function saveLocalSuppliers(list) {
+  try {
+    localStorage.setItem(SUPPLIERS_STORAGE_KEY, JSON.stringify(list))
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadLocalReceipts() {
   try {
@@ -92,6 +112,7 @@ export default function App() {
   const [session, setSession] = useState(loadAuthSession)
   const [users, setUsers] = useState(loadLocalUsers)
   const [products, setProducts] = useState(loadLocalProducts)
+  const [suppliers, setSuppliers] = useState(loadLocalSuppliers)
   const [calculatorPreset, setCalculatorPreset] = useState(null)
   const [invoice, setInvoice] = useState(() => makeBlankForSession(loadAuthSession()))
   const [errors, setErrors] = useState({})
@@ -106,6 +127,7 @@ export default function App() {
   const [copiedSummary, setCopiedSummary] = useState(false)
   const [apiOnline, setApiOnline] = useState(false)
   const [dbEngine, setDbEngine] = useState('local') // 'supabase' | 'sqlite' | 'local'
+  const [dbError, setDbError] = useState('')
   const [pdfBusy, setPdfBusy] = useState(false)
   const [pendingPdfInvoice, setPendingPdfInvoice] = useState(null)
 
@@ -128,7 +150,13 @@ export default function App() {
         if (healthRes && healthRes.ok) {
           const healthData = await healthRes.json().catch(() => null)
           if (active && healthData?.database?.engine) {
+            setApiOnline(true)
             setDbEngine(healthData.database.engine)
+            setDbError(
+              healthData.database.ready === false
+                ? healthData.database.error || 'Database setup incomplete'
+                : ''
+            )
           }
         }
 
@@ -422,6 +450,14 @@ export default function App() {
     })
   }
 
+  const handleUpdateSuppliers = (nextList) => {
+    const arr =
+      Array.isArray(nextList) && nextList.length > 0 ? nextList : DEFAULT_SUPPLIERS
+    setSuppliers(arr)
+    const cleaned = arr.map((s) => s.trim()).filter(Boolean)
+    saveLocalSuppliers(cleaned.length > 0 ? cleaned : DEFAULT_SUPPLIERS)
+  }
+
   const handleSaveReceipt = async (receiptPayload) => {
     let saved = {
       ...receiptPayload,
@@ -466,6 +502,20 @@ export default function App() {
       saveLocalReceipts(next)
       return next
     })
+  }
+
+  const handleUpdateInvoicePayment = async (targetInvoice, paidAdded) => {
+    if (!targetInvoice) return
+    const currentPaid = Number(targetInvoice.payment?.amountPaid || 0)
+    const nextPaid = Math.max(0, currentPaid + Number(paidAdded || 0))
+    const updated = {
+      ...targetInvoice,
+      payment: {
+        ...(targetInvoice.payment || {}),
+        amountPaid: nextPaid.toFixed(2),
+      },
+    }
+    await saveInvoiceRecord(updated)
   }
 
   const handleCalculateProduct = (prod) => {
@@ -923,7 +973,9 @@ export default function App() {
                   {!apiOnline
                     ? 'Local Mode'
                     : dbEngine === 'supabase'
-                      ? 'Supabase Connected'
+                      ? dbError
+                        ? 'Supabase Setup Pending'
+                        : 'Supabase Connected'
                       : 'SQLite Synced'}
                 </p>
               </div>
@@ -986,6 +1038,22 @@ export default function App() {
 
         {/* Main Panel Content */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6">
+          {dbError && (
+            <div className="no-print mb-5 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs sm:text-sm font-semibold text-amber-900 flex items-center justify-between gap-3 animate-fade-up">
+              <span>
+                Supabase connection note: {dbError}. Make sure{' '}
+                <strong>service/supabase-schema.sql</strong> is executed in Supabase SQL Editor.
+              </span>
+              <button
+                type="button"
+                onClick={() => setDbError('')}
+                className="text-amber-700 hover:text-amber-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {saveNotice && (
             <div className="no-print mb-5 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm font-semibold text-emerald-800 flex items-center justify-between animate-fade-up">
               <span>{saveNotice}</span>
@@ -1028,6 +1096,11 @@ export default function App() {
                   invoice={invoice}
                   errors={errors}
                   employeeNames={employeeNames}
+                  suppliers={suppliers}
+                  savedInvoices={visibleInvoices}
+                  isAdmin={isAdmin}
+                  onUpdateSuppliers={handleUpdateSuppliers}
+                  onLoadInvoice={(found) => handleOpenSaved(found, 'form')}
                   lockedEmployeeName={lockedEmployeeName}
                   onChange={(updater) => {
                     setInvoice((prev) =>
@@ -1185,6 +1258,7 @@ export default function App() {
                 session={session}
                 isAdmin={isAdmin}
                 onSaveReceipt={handleSaveReceipt}
+                onUpdateInvoicePayment={handleUpdateInvoicePayment}
                 onDeleteReceipt={handleDeleteReceipt}
               />
             </div>

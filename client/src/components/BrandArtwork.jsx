@@ -72,7 +72,7 @@ export function DigitalCompanyStamp() {
   return (
     <img
       src="/air-dream-stamp.png"
-      alt="Air Dream Travel Tourism L.L.C-FZ Office Stamp"
+      alt="Air Dream Travel & Tourism L.L.C Office Stamp"
       className="w-24 h-24 print:w-20 print:h-20 object-contain select-none"
     />
   )

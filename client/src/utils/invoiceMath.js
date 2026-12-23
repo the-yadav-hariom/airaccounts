@@ -1,12 +1,14 @@
 export const DEFAULT_COMPANY = {
-  nameEn: 'Air Dream Travel & Tourism L.L.C-FZ',
-  nameAr: 'اير دريم للسفريات والسياحة ش.ذ.م.م - م.ح',
+  nameEn: 'Air Dream Travel & Tourism L.L.C',
+  nameAr: 'اير دريم للسفريات والسياحة ش.ذ.م.م',
   address: 'Al Rigga Road, Deira, Dubai, UAE',
   phones: '+971 55 265 1733 | +971 58 833 8927',
   email: 'airdreamtraveltourism@gmail.com',
   website: 'airdreamtraveltourism.com',
   trn: '',
 }
+
+export const DEFAULT_SUPPLIERS = ['A', 'V', 'D']
 
 export const DEFAULT_EMPLOYEES = [
   'Hariom Kumar',
@@ -57,11 +59,18 @@ export function getTodayISO() {
 }
 
 export function generateInvoiceNumber() {
-  const now = new Date()
-  const yy = String(now.getFullYear()).slice(-2)
-  const mm = String(now.getMonth() + 1).padStart(2, '0')
-  const rand = String(Math.floor(100 + Math.random() * 900))
-  return `ADT-${yy}${mm}-${rand}`
+  return String(Math.floor(1000 + Math.random() * 9000))
+}
+
+export function findInvoiceByNumber(invoices, invoiceNo) {
+  const clean = String(invoiceNo || '').trim().toLowerCase()
+  if (!clean) return null
+  return (
+    (invoices || []).find((inv) => {
+      const no = String(inv.invoiceInfo?.invoiceNo || '').trim().toLowerCase()
+      return no === clean
+    }) || null
+  )
 }
 
 /**
@@ -99,6 +108,7 @@ export function createInitialInvoice() {
     },
     employee: {
       name: '',
+      supplierName: '',
       commissionType: 'percent_excl_vat',
       commissionValue: '5',
     },
@@ -144,6 +154,7 @@ export function createSampleInvoice() {
     },
     employee: {
       name: 'Hariom Kumar',
+      supplierName: 'A',
       commissionType: 'percent_excl_vat',
       commissionValue: '5',
     },
@@ -280,6 +291,7 @@ export function computeEmployeeCommission(invoice, existingSummary = null) {
   const summary = existingSummary || computeInvoiceSummary(invoice)
   const emp = invoice.employee || {}
   const name = (emp.name || '').trim()
+  const supplierName = (emp.supplierName || '').trim()
   const commissionType = emp.commissionType || 'percent_excl_vat'
   const rawValue = Math.max(0, toNumber(emp.commissionValue))
 
@@ -301,6 +313,7 @@ export function computeEmployeeCommission(invoice, existingSummary = null) {
 
   return {
     employeeName: name || 'Unassigned',
+    supplierName: supplierName || '—',
     isAssigned: Boolean(name),
     commissionType,
     commissionValue: rawValue,

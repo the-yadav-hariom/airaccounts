@@ -11,8 +11,20 @@ import {
   AlertCircle,
   Receipt,
   Image as ImageIcon,
+  User,
+  Phone,
+  Calendar,
+  Hash,
+  UserCheck,
 } from 'lucide-react'
-import { formatDisplayDate, formatMoney, getTodayISO } from '../utils/invoiceMath'
+import {
+  computeEmployeeCommission,
+  computeInvoiceSummary,
+  findInvoiceByNumber,
+  formatDisplayDate,
+  formatMoney,
+  getTodayISO,
+} from '../utils/invoiceMath'
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024 // 5 MB
 
@@ -22,13 +34,14 @@ export default function PaymentReceiptsSection({
   session,
   isAdmin = false,
   onSaveReceipt,
+  onUpdateInvoicePayment,
   onDeleteReceipt,
 }) {
-  const [customerName, setCustomerName] = useState('')
-  const [transactionId, setTransactionId] = useState('')
   const [invoiceNo, setInvoiceNo] = useState('')
   const [amount, setAmount] = useState('')
+  const [amountEditedManually, setAmountEditedManually] = useState(false)
   const [paymentDate, setPaymentDate] = useState(getTodayISO)
+  const [updateInvoicePaid, setUpdateInvoicePaid] = useState(true)
   const [fileName, setFileName] = useState('')
   const [fileType, setFileType] = useState('')
   const [fileDataUrl, setFileDataUrl] = useState('')
@@ -40,23 +53,54 @@ export default function PaymentReceiptsSection({
 
   const fileInputRef = useRef(null)
 
-  const customerSuggestions = useMemo(() => {
-    const names = new Set()
-    for (const inv of invoices || []) {
-      const n = (inv.customer?.name || '').trim()
-      if (n) names.add(n)
-    }
-    return [...names]
-  }, [invoices])
-
   const invoiceNoSuggestions = useMemo(() => {
     const list = []
     for (const inv of invoices || []) {
-      const no = (inv.invoiceInfo?.invoiceNo || '').trim()
-      if (no) list.push(no)
+      const no = String(inv.invoiceInfo?.invoiceNo || '').trim()
+      if (no) {
+        list.push({
+          no,
+          customer: inv.customer?.name || 'Customer',
+        })
+      }
     }
     return list
   }, [invoices])
+
+  const matchedInvoice = useMemo(
+    () => findInvoiceByNumber(invoices, invoiceNo),
+    [invoices, invoiceNo]
+  )
+
+  const matchedDetails = useMemo(() => {
+    if (!matchedInvoice) return null
+    const summary = computeInvoiceSummary(matchedInvoice)
+    const comm = computeEmployeeCommission(matchedInvoice, summary)
+    const services = (matchedInvoice.items || [])
+      .filter((r) => r.descriptionEn?.trim() && (Number(r.qty) > 0 || Number(r.unitPrice) > 0))
+      .map((r) => r.descriptionEn.trim())
+    const currency = matchedInvoice.invoiceInfo?.currency || 'AED'
+    return {
+      summary,
+      comm,
+      currency,
+      servicesText: services.join(', ') || 'Travel Services',
+      suggestedPay:
+        summary.balanceDue > 0 ? summary.balanceDue : summary.grandTotal,
+    }
+  }, [matchedInvoice])
+
+  const handleInvoiceNoChange = (val) => {
+    setInvoiceNo(val)
+    const found = findInvoiceByNumber(invoices, val)
+    if (found && !amountEditedManually) {
+      const sum = computeInvoiceSummary(found)
+      const due = sum.balanceDue > 0 ? sum.balanceDue : sum.grandTotal
+      setAmount(due > 0 ? due.toFixed(2) : '')
+    } else if (!found && !amountEditedManually) {
+      setAmount('')
+    }
+  }
 
   const handleFileChange = (e) => {
     setErrorMsg('')
@@ -85,26 +129,39 @@ export default function PaymentReceiptsSection({
     setErrorMsg('')
     setSuccessMsg('')
 
-    if (!customerName.trim()) {
-      setErrorMsg('Customer Name is required.')
+    const cleanNo = invoiceNo.trim()
+    if (!cleanNo) {
+      setErrorMsg('Please enter Invoice No.')
       return
     }
-    if (!transactionId.trim()) {
-      setErrorMsg('Customer TNS / Transaction ID is required.')
+    const paidNum = Number(amount)
+    if (!amount || !Number.isFinite(paidNum) || paidNum <= 0) {
+      setErrorMsg('Please enter a valid Paid Amount.')
+      return
+    }
+    if (!paymentDate) {
+      setErrorMsg('Please select Date.')
       return
     }
     if (!fileDataUrl || !fileName) {
-      setErrorMsg('Please select a payment receipt image or PDF to upload.')
+      setErrorMsg('Please choose a receipt image.')
       return
     }
+
+    const autoCustomerName =
+      matchedInvoice?.customer?.name?.trim() || `Invoice #${cleanNo}`
+    const autoTransactionId =
+      matchedInvoice?.payment?.reference?.trim() ||
+      matchedInvoice?.customer?.trn?.trim() ||
+      `INV-${cleanNo}`
 
     setUploading(true)
     try {
       const res = await onSaveReceipt({
-        customerName: customerName.trim(),
-        transactionId: transactionId.trim(),
-        invoiceNo: invoiceNo.trim(),
-        amount: amount ? Number(amount) : 0,
+        customerName: autoCustomerName,
+        transactionId: autoTransactionId,
+        invoiceNo: cleanNo,
+        amount: paidNum,
         paymentDate,
         uploadedBy: session?.name || 'Staff',
         fileName,
@@ -117,17 +174,22 @@ export default function PaymentReceiptsSection({
         return
       }
 
-      setCustomerName('')
-      setTransactionId('')
+      if (matchedInvoice && updateInvoicePaid && onUpdateInvoicePayment) {
+        await onUpdateInvoicePayment(matchedInvoice, paidNum)
+      }
+
       setInvoiceNo('')
       setAmount('')
+      setAmountEditedManually(false)
       setPaymentDate(getTodayISO())
       setFileName('')
       setFileType('')
       setFileDataUrl('')
       if (fileInputRef.current) fileInputRef.current.value = ''
 
-      setSuccessMsg('Payment receipt uploaded and saved.')
+      setSuccessMsg(
+        `Payment receipt saved for Invoice #${cleanNo} (${autoCustomerName}).`
+      )
       setTimeout(() => setSuccessMsg(''), 3500)
     } finally {
       setUploading(false)
@@ -139,14 +201,14 @@ export default function PaymentReceiptsSection({
     if (!q) return receipts
     return receipts.filter(
       (r) =>
+        (r.invoiceNo || '').toLowerCase().includes(q) ||
         (r.customerName || '').toLowerCase().includes(q) ||
-        (r.transactionId || '').toLowerCase().includes(q) ||
-        (r.invoiceNo || '').toLowerCase().includes(q)
+        (r.transactionId || '').toLowerCase().includes(q)
     )
   }, [receipts, searchQuery])
 
   return (
-    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden animate-fade-up animate-delay-4">
+    <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden animate-fade-up">
       {/* Header */}
       <div className="bg-[#07254e] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
@@ -156,7 +218,7 @@ export default function PaymentReceiptsSection({
               Upload Payment Receipt
             </h3>
             <p className="text-[11px] text-sky-200">
-              Attach customer payment proof with Customer Name &amp; Customer TNS (Transaction) ID
+              Enter Invoice No. to automatically load customer &amp; billing details, then upload the receipt image.
             </p>
           </div>
         </div>
@@ -166,7 +228,7 @@ export default function PaymentReceiptsSection({
       </div>
 
       <div className="p-5 space-y-6">
-        {/* Upload Form */}
+        {/* Upload Form: Only Invoice No., Paid Amount, Date, Choose Receipt Image */}
         <form
           onSubmit={handleSubmit}
           className="rounded-2xl border border-sky-200 bg-sky-50/45 p-4 sm:p-5 space-y-4"
@@ -185,94 +247,72 @@ export default function PaymentReceiptsSection({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Customer Name *
+                Invoice No. (4 Digits) *
               </label>
               <input
                 type="text"
                 required
-                list="receipt-customer-names"
-                placeholder="Enter customer name"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-[#0284c7]"
-              />
-              <datalist id="receipt-customer-names">
-                {customerSuggestions.map((n) => (
-                  <option key={n} value={n} />
-                ))}
-              </datalist>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Customer TNS ID *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. TNS-884920"
-                value={transactionId}
-                onChange={(e) => setTransactionId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold outline-none focus:border-[#0284c7]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Invoice No. (Optional)
-              </label>
-              <input
-                type="text"
                 list="receipt-invoice-nos"
-                placeholder="ADT-2612-..."
+                placeholder="e.g. 4821"
                 value={invoiceNo}
-                onChange={(e) => setInvoiceNo(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-[#0284c7]"
+                onChange={(e) => handleInvoiceNoChange(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-extrabold tracking-wider outline-none focus:border-[#0284c7]"
               />
               <datalist id="receipt-invoice-nos">
-                {invoiceNoSuggestions.map((no) => (
-                  <option key={no} value={no} />
+                {invoiceNoSuggestions.map((item) => (
+                  <option
+                    key={item.no}
+                    value={item.no}
+                    label={`${item.no} — ${item.customer}`}
+                  />
                 ))}
               </datalist>
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Amount Paid (AED)
+                Paid Amount ({matchedDetails?.currency || 'AED'}) *
               </label>
               <input
                 type="number"
+                required
                 min="0"
                 step="any"
                 placeholder="0.00"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-[#0284c7]"
+                onChange={(e) => {
+                  setAmount(e.target.value)
+                  setAmountEditedManually(true)
+                }}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold outline-none focus:border-[#0284c7]"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Payment Date
+                Date *
               </label>
               <input
                 type="date"
+                required
                 value={paymentDate}
                 onChange={(e) => setPaymentDate(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm outline-none focus:border-[#0284c7]"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#0284c7]"
               />
             </div>
-          </div>
 
-          {/* File Drop / Picker Row */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-3 flex-1 min-w-0">
-              <label className="inline-flex items-center gap-2 rounded-xl border border-dashed border-[#0284c7] bg-white hover:bg-sky-50 px-4 py-2.5 text-xs font-extrabold text-[#0284c7] cursor-pointer transition">
-                <Upload className="w-4 h-4" />
-                <span>{fileName ? 'Change Receipt File' : 'Choose Receipt (Image / PDF)'}</span>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Receipt Image *
+              </label>
+              <label className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#0284c7] bg-white hover:bg-sky-50 px-3.5 py-2.5 text-xs font-extrabold text-[#0284c7] cursor-pointer transition">
+                <Upload className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">
+                  {fileName ? fileName : 'Choose Receipt Image'}
+                </span>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -281,19 +321,108 @@ export default function PaymentReceiptsSection({
                   className="hidden"
                 />
               </label>
+            </div>
+          </div>
 
+          {/* Auto-Loaded Invoice Data Panel */}
+          {matchedInvoice && matchedDetails ? (
+            <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-700">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Invoice #{matchedInvoice.invoiceInfo?.invoiceNo} Auto-Loaded
+                </span>
+                <span className="text-xs font-bold text-slate-500">
+                  Services: <span className="text-[#07254e]">{matchedDetails.servicesText}</span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 font-semibold flex items-center gap-1">
+                    <User className="w-3 h-3" /> Customer
+                  </span>
+                  <p className="font-extrabold text-[#07254e] mt-0.5 truncate">
+                    {matchedInvoice.customer?.name || '—'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-semibold flex items-center gap-1">
+                    <Phone className="w-3 h-3" /> Contact
+                  </span>
+                  <p className="font-bold text-slate-700 mt-0.5 truncate">
+                    {matchedInvoice.customer?.contactNumber || '—'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-semibold flex items-center gap-1">
+                    <Hash className="w-3 h-3" /> Customer TRN
+                  </span>
+                  <p className="font-bold text-slate-700 mt-0.5 truncate">
+                    {matchedInvoice.customer?.trn || '—'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-semibold flex items-center gap-1">
+                    <UserCheck className="w-3 h-3" /> Staff / Supplier
+                  </span>
+                  <p className="font-bold text-slate-700 mt-0.5 truncate">
+                    {matchedDetails.comm.employeeName} ({matchedDetails.comm.supplierName})
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-semibold flex items-center gap-1">
+                    <Calendar className="w-3 h-3" /> Grand Total
+                  </span>
+                  <p className="font-extrabold text-[#07254e] mt-0.5 tabular-nums">
+                    {formatMoney(matchedDetails.summary.grandTotal)} {matchedDetails.currency}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-semibold">Balance Due</span>
+                  <p className="font-extrabold text-amber-700 mt-0.5 tabular-nums">
+                    {formatMoney(matchedDetails.summary.balanceDue)} {matchedDetails.currency}
+                  </p>
+                </div>
+              </div>
+
+              {onUpdateInvoicePayment && matchedDetails.summary.balanceDue > 0 && (
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={updateInvoicePaid}
+                    onChange={(e) => setUpdateInvoicePaid(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-[#0284c7]"
+                  />
+                  <span>
+                    Also add this Paid Amount to Invoice #{matchedInvoice.invoiceInfo?.invoiceNo} balance
+                  </span>
+                </label>
+              )}
+            </div>
+          ) : (
+            invoiceNo.trim() !== '' && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs font-semibold text-amber-800">
+                No saved invoice found matching #{invoiceNo.trim()} — receipt will still save under Invoice #{invoiceNo.trim()}.
+              </div>
+            )
+          )}
+
+          {/* Selected Receipt Image Preview + Submit */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div className="flex items-center gap-3 min-w-0">
               {fileName && (
-                <div className="flex items-center gap-2 min-w-0 text-xs font-semibold text-[#07254e]">
+                <div className="flex items-center gap-2 min-w-0 text-xs font-semibold text-[#07254e] bg-white px-3 py-1.5 rounded-xl border border-slate-200">
                   {fileType.startsWith('image/') && fileDataUrl ? (
                     <img
                       src={fileDataUrl}
                       alt="Preview"
-                      className="w-9 h-9 rounded-lg object-cover border border-slate-200 flex-shrink-0"
+                      className="w-8 h-8 rounded-lg object-cover border border-slate-200 flex-shrink-0"
                     />
                   ) : (
                     <FileText className="w-5 h-5 text-[#0284c7] flex-shrink-0" />
                   )}
-                  <span className="truncate">{fileName}</span>
+                  <span className="truncate max-w-[200px]">{fileName}</span>
                 </div>
               )}
             </div>
@@ -319,7 +448,7 @@ export default function PaymentReceiptsSection({
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search customer or TNS ID..."
+                placeholder="Search Invoice No. or Customer..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-1.5 text-xs outline-none focus:border-[#0284c7] focus:bg-white"
@@ -333,14 +462,13 @@ export default function PaymentReceiptsSection({
             </div>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-xs sm:text-sm border-collapse min-w-[740px]">
+              <table className="w-full text-xs sm:text-sm border-collapse min-w-[720px]">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-left text-[11px] font-bold uppercase tracking-wider text-slate-600">
                     <th className="py-2.5 px-3">Receipt</th>
-                    <th className="py-2.5 px-3">Customer Name</th>
-                    <th className="py-2.5 px-3">Customer TNS ID</th>
-                    <th className="py-2.5 px-3">Invoice #</th>
-                    <th className="py-2.5 px-3 text-right">Amount</th>
+                    <th className="py-2.5 px-3">Invoice No.</th>
+                    <th className="py-2.5 px-3">Customer (Auto)</th>
+                    <th className="py-2.5 px-3 text-right">Paid Amount</th>
                     <th className="py-2.5 px-3">Date</th>
                     <th className="py-2.5 px-3">Uploaded By</th>
                     <th className="py-2.5 px-3 text-right">Actions</th>
@@ -370,21 +498,18 @@ export default function PaymentReceiptsSection({
                                 <FileText className="w-4 h-4" />
                               </div>
                             )}
-                            <span className="text-xs font-semibold text-slate-600 max-w-[110px] truncate group-hover:text-[#0284c7]">
+                            <span className="text-xs font-semibold text-slate-600 max-w-[120px] truncate group-hover:text-[#0284c7]">
                               {r.fileName}
                             </span>
                           </button>
                         </td>
-                        <td className="py-2.5 px-3 font-extrabold text-[#07254e]">
+                        <td className="py-2.5 px-3 font-extrabold text-[#0284c7] tabular-nums">
+                          #{r.invoiceNo || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-[#07254e]">
                           {r.customerName}
                         </td>
-                        <td className="py-2.5 px-3 font-bold text-[#0284c7] tabular-nums">
-                          {r.transactionId}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-600 font-medium">
-                          {r.invoiceNo || '—'}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-bold tabular-nums text-emerald-700">
+                        <td className="py-2.5 px-3 text-right font-extrabold tabular-nums text-emerald-700">
                           {r.amount > 0 ? `AED ${formatMoney(r.amount)}` : '—'}
                         </td>
                         <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
@@ -443,11 +568,12 @@ export default function PaymentReceiptsSection({
                 <ImageIcon className="w-4 h-4 text-sky-300 flex-shrink-0" />
                 <div className="min-w-0">
                   <p className="text-sm font-extrabold truncate">
-                    {previewReceipt.customerName} &bull; TNS: {previewReceipt.transactionId}
+                    Invoice #{previewReceipt.invoiceNo || '—'} &bull;{' '}
+                    {previewReceipt.customerName}
                   </p>
                   <p className="text-[11px] text-sky-200 truncate">
-                    {previewReceipt.fileName}
-                    {previewReceipt.invoiceNo ? ` • Invoice #${previewReceipt.invoiceNo}` : ''}
+                    {previewReceipt.fileName} &bull; Paid AED{' '}
+                    {formatMoney(previewReceipt.amount)}
                   </p>
                 </div>
               </div>

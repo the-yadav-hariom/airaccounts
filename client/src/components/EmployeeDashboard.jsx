@@ -516,6 +516,7 @@ export default function EmployeeDashboard({
                   <th className="py-3 px-4">Invoice No.</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Employee</th>
+                  <th className="py-3 px-3">Supplier</th>
                   <th className="py-3 px-4">Customer</th>
                   <th className="py-3 px-4 text-right">Excl. VAT</th>
                   <th className="py-3 px-4 text-right">Grand Total</th>
@@ -542,6 +543,11 @@ export default function EmployeeDashboard({
                       </td>
                       <td className="py-3 px-4 font-semibold text-[#0c1e3e]">
                         {commission.employeeName}
+                      </td>
+                      <td className="py-3 px-3">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-sky-50 text-[#0284c7] border border-sky-200 text-xs font-bold">
+                          {commission.supplierName}
+                        </span>
                       </td>
                       <td className="py-3 px-4 text-slate-800">
                         {invoice.customer?.name || '—'}
