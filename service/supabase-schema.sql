@@ -90,3 +90,58 @@ ALTER TABLE invoices DISABLE ROW LEVEL SECURITY;
 ALTER TABLE invoice_items DISABLE ROW LEVEL SECURITY;
 ALTER TABLE products DISABLE ROW LEVEL SECURITY;
 ALTER TABLE payment_receipts DISABLE ROW LEVEL SECURITY;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+
+-- Inquiry Form Submissions Table (Travel & Tourism Inquiries)
+CREATE TABLE IF NOT EXISTS public.inquiries (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  full_name TEXT NOT NULL,
+  email TEXT,
+  phone TEXT NOT NULL,
+  service_type TEXT NOT NULL DEFAULT 'General',
+  destination TEXT,
+  travel_date DATE,
+  travelers_count INTEGER NOT NULL DEFAULT 1 CHECK (travelers_count > 0),
+  budget_aed NUMERIC(12, 2),
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'quoted', 'converted', 'closed')),
+  assigned_employee TEXT,
+  source TEXT NOT NULL DEFAULT 'website',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_inquiries_status ON public.inquiries(status);
+CREATE INDEX IF NOT EXISTS idx_inquiries_created_at ON public.inquiries(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_inquiries_phone ON public.inquiries(phone);
+
+ALTER TABLE public.inquiries ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow public inquiry insert" ON public.inquiries;
+CREATE POLICY "Allow public inquiry insert"
+  ON public.inquiries
+  FOR INSERT
+  TO anon, authenticated
+  WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow authenticated inquiry read" ON public.inquiries;
+CREATE POLICY "Allow authenticated inquiry read"
+  ON public.inquiries
+  FOR SELECT
+  TO authenticated
+  USING (true);
+
+DROP POLICY IF EXISTS "Allow authenticated inquiry update" ON public.inquiries;
+CREATE POLICY "Allow authenticated inquiry update"
+  ON public.inquiries
+  FOR UPDATE
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+GRANT INSERT ON public.inquiries TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.inquiries TO authenticated, service_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;

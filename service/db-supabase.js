@@ -126,9 +126,13 @@ function computeInvoiceMetrics(payload) {
 }
 
 export function getSupabaseConfig() {
-  const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '')
+  const url = String(process.env.SUPABASE_URL || '')
+    .trim()
+    .replace(/\/rest\/v1\/?$/i, '')
+    .replace(/\/+$/, '')
   const key = String(
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_PUBLIC_KEY ||
       process.env.SUPABASE_ANON_KEY ||
       process.env.SUPABASE_KEY ||
       ''
